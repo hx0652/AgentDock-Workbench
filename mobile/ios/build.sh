@@ -14,9 +14,10 @@ for scale in 2 3; do
     side=$((60*scale))
     sips -z "$side" "$side" ../../docs/assets/agentdock-logo.png --out "$app/AppIcon60x60@${scale}x.png"
 done
-xcrun lipo -verify_arch arm64 "$app/AgentDock"
+xcrun lipo "$app/AgentDock" -verify_arch arm64
 xcrun vtool -show-build "$app/AgentDock" | tee "$output/platform.txt"
 grep -Eq 'platform +IOS$' "$output/platform.txt"
+grep -Eq 'minos +16\.0$' "$output/platform.txt"
 if codesign -d "$app/AgentDock" 2>/dev/null; then echo "Unexpected signature" >&2; exit 1; fi
 cd "$output"
 zip -q -r AgentDock-Workbench-iPhone-unsigned.ipa Payload
