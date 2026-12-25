@@ -169,6 +169,18 @@ func TestInstallerTrialRequiresLiveMatchingOwner(t *testing.T) {
 	if _, err := resolveActiveWithRecovery(root, store, layout); err == nil {
 		t.Fatal("ordinary shim command must not enter an installer trial")
 	}
+	for _, args := range [][]string{
+		{"--background"}, {"--run-core-task"}, {"--run-core-task", "--runtime-root", root + "-other"},
+		{"--run-core-task", "--runtime-root", root, "--setup"}, {"service", "launch-core"},
+	} {
+		if installerCoreHost(true, root, args) {
+			t.Fatalf("unexpected trial authority: %v", args)
+		}
+	}
+	allow := installerCoreHost(true, root, []string{"--run-core-task", "--runtime-root", root})
+	if got, err := resolveActiveWithRecovery(root, store, layout, allow); err != nil || got.TransactionID != active.TransactionID {
+		t.Fatalf("scheduled tray host: %+v %v", got, err)
+	}
 	if got, err := resolveActiveWithRecovery(root, store, layout, true); err != nil || got.TransactionID != active.TransactionID {
 		t.Fatalf("live service host: %+v %v", got, err)
 	}

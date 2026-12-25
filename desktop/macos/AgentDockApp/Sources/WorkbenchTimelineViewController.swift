@@ -269,6 +269,12 @@ private struct WorkbenchTimelineEntry: Equatable {
 }
 
 private final class WorkbenchTimelineCellView: NSTableCellView {
+    // 卡片自行绘制不透明背景，文字不应继承选中行的强调色。
+    override var backgroundStyle: NSView.BackgroundStyle {
+        get { super.backgroundStyle }
+        set { super.backgroundStyle = .normal }
+    }
+
     private let marker = NSView()
     private let titleLabel = WorkbenchUI.label("", font: .systemFont(ofSize: 13.5, weight: .semibold))
     private let metadataLabel = WorkbenchUI.label("", font: .systemFont(ofSize: 10.5), color: WorkbenchPalette.secondaryText)

@@ -43,7 +43,7 @@ final class WorkbenchWindowController: NSWindowController, NSWindowDelegate, NST
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1320, height: 820),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
+            styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered,
             defer: false
         )
@@ -53,21 +53,20 @@ final class WorkbenchWindowController: NSWindowController, NSWindowDelegate, NST
         window.minSize = NSSize(width: 1040, height: 650)
         window.collectionBehavior.insert(.fullScreenPrimary)
         window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
+        window.titlebarAppearsTransparent = false
         window.titleVisibility = .visible
         window.setFrameAutosaveName("AgentDockWorkbenchWindow")
 
         let toolbar = NSToolbar(identifier: "AgentDockWorkbenchToolbar")
-        toolbar.delegate = nil
         toolbar.displayMode = .iconOnly
         toolbar.allowsUserCustomization = false
         toolbar.autosavesConfiguration = false
-        window.toolbar = toolbar
-        if #available(macOS 11.0, *) { window.toolbarStyle = .unified }
 
         super.init(window: window)
         window.delegate = self
         toolbar.delegate = self
+        window.toolbar = toolbar
+        if #available(macOS 11.0, *) { window.toolbarStyle = .unified }
         wireActions()
 
         model.onChange = { [weak self] model in

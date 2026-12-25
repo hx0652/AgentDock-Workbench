@@ -12,8 +12,11 @@ func (s *Service) closeSession(req CloseRequest) (CloseResult, error) {
 	if err != nil {
 		return CloseResult{}, err
 	}
-	sess.stop()
+	err = sess.stop()
 	s.releaseSessionProfile(sess)
+	if err != nil {
+		return CloseResult{}, browserError(ErrCDPFailed, "detach external browser", "cdp", nil, err)
+	}
 	return CloseResult{SessionID: req.SessionID, Closed: true}, nil
 }
 

@@ -56,6 +56,10 @@ func TestRuntimeInventoryUsesOnePluginSnapshotAndDefersFiles(t *testing.T) {
 				t.Fatalf("metadata lost: %#v", item)
 			}
 			count, exists := item["file_count"]
+			digest, hasDigest := item["content_digest"].(string)
+			if summary && hasDigest || !summary && (!hasDigest || len(digest) != len("sha256:")+64) {
+				t.Fatalf("unexpected digest for summary=%t: %q", summary, digest)
+			}
 			if summary && exists {
 				t.Fatal("summary traversed the file tree")
 			}

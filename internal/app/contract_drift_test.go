@@ -21,6 +21,29 @@ import (
 	toolworkspace "github.com/uvwt/agentdock/internal/tool/workspace"
 )
 
+func TestPairedContextKeepsDirectMCPRouting(t *testing.T) {
+	for _, endpoint := range []string{"", "https://nexus.example.invalid"} {
+		def, ok := contextToolContract("agentdock_context", config.Config{NexusEndpoint: endpoint})
+		if !ok {
+			t.Fatal("missing local context")
+		}
+		props := def.ValidationOutputSchema["properties"].(map[string]any)
+		items := props["dynamic_mcp"].(map[string]any)["items"].(map[string]any)
+		check, err := toolcontract.CompileInputSchema(items)
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry := map[string]any{"name": "docs", "description": "Docs", "scope": "agentdock_mcp", "origin": "agentdock_mcp:docs", "discover_via": "mcp_tool_list", "inspect_via": "mcp_tool_inspect", "invoke_via": "mcp_tool_call"}
+		if err := check.Validate(entry); err != nil {
+			t.Fatalf("paired=%t: %v", endpoint != "", err)
+		}
+		entry["invoke_via"] = "wrong_route"
+		if check.Validate(entry) == nil {
+			t.Fatal("accepted an invalid route")
+		}
+	}
+}
+
 func TestAllToolDefinitionsHaveStrictCompilableInputContracts(t *testing.T) {
 	cfg := config.Config{
 		NexusEndpoint:  "http://127.0.0.1:18777",

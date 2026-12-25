@@ -405,7 +405,7 @@ func cloudflaredCommand(ctx context.Context, runtime tunnelRuntime) (*exec.Cmd, 
 			return nil, errors.New("固定域名模式没有保存 Cloudflare Tunnel Token")
 		}
 		environment = append(environment, "TUNNEL_TOKEN="+token)
-		arguments = append(arguments, "run")
+		arguments = append(arguments, "--protocol", "http2", "run")
 	}
 	command := exec.CommandContext(ctx, runtime.manifest.CloudflaredBinary, arguments...)
 	command.Env = environment

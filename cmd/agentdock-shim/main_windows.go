@@ -79,7 +79,7 @@ func run() error {
 		return err
 	}
 	tray := strings.EqualFold(filepath.Base(executable), updateengine.StableTrayShimName)
-	active, err := resolveActiveWithRecovery(root, store, layout, !tray && coreLaunchRequiresParentLifetime(os.Args[1:]))
+	active, err := resolveActiveWithRecovery(root, store, layout, installerCoreHost(tray, root, os.Args[1:]))
 	if err != nil {
 		return err
 	}
@@ -170,6 +170,15 @@ func policyRecoveryCommand(args []string) bool {
 		return len(args) >= 2 && (args[1] == "stop" || args[1] == "status")
 	}
 	return false
+}
+
+// 仅允许安装器生成的计划任务入口，仍须通过 liveInstallerTrial 的事务与活锁检查。
+func installerCoreHost(tray bool, root string, args []string) bool {
+	if !tray {
+		return coreLaunchRequiresParentLifetime(args)
+	}
+	return len(args) == 3 && strings.EqualFold(args[0], "--run-core-task") &&
+		strings.EqualFold(args[1], "--runtime-root") && filepath.IsAbs(args[2]) && sameWindowsPath(root, args[2])
 }
 
 func coreLaunchRequiresParentLifetime(args []string) bool {

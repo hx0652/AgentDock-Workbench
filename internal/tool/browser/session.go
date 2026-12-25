@@ -2,11 +2,14 @@ package browser
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 )
@@ -30,11 +33,48 @@ func (sess *session) abortLaunch() {
 	}
 }
 
-func (sess *session) stop() {
+// 仅会话自己的页面将被关闭，浏览器没有其他普通标签页时才保留空页。
+func needsExternalPage(infos []*target.Info, owned map[target.ID]struct{}) bool {
+	hasOwned := false
+	for _, info := range infos {
+		if info == nil || info.Type != "page" {
+			continue
+		}
+		if _, ok := owned[info.TargetID]; !ok {
+			return false
+		}
+		hasOwned = true
+	}
+	return hasOwned
+}
+
+func keepExternalBrowser(ctx context.Context, owned map[target.ID]struct{}) error {
+	if ctx == nil || len(owned) == 0 {
+		return nil
+	}
+	cc := chromedp.FromContext(ctx)
+	if cc == nil || cc.Browser == nil {
+		return fmt.Errorf("external CDP browser unavailable during detach")
+	}
+	executor, cancel := context.WithTimeout(cdp.WithExecutor(ctx, cc.Browser), 3*time.Second)
+	defer cancel()
+	infos, err := target.GetTargets().Do(executor)
+	if err != nil {
+		return fmt.Errorf("inspect external tabs before detach: %w", err)
+	}
+	if needsExternalPage(infos, owned) {
+		if _, err := target.CreateTarget("about:blank").WithBackground(true).Do(executor); err != nil {
+			return fmt.Errorf("keep external browser open: %w", err)
+		}
+	}
+	return nil
+}
+
+func (sess *session) stop() error {
 	sess.mu.Lock()
 	if sess.closed {
 		sess.mu.Unlock()
-		return
+		return nil
 	}
 	sess.closed = true
 	browserCtx := sess.browserCtx
@@ -43,6 +83,7 @@ func (sess *session) stop() {
 	profileDir := sess.profileDir
 	temporary := sess.temporaryProfile
 	external := sess.external
+	owned := maps.Clone(sess.ownedTargets)
 	pageCancels := make([]context.CancelFunc, 0, len(sess.pageContexts))
 	for _, pageCtx := range sess.pageContexts {
 		if pageCtx != nil && pageCtx.cancel != nil {
@@ -53,6 +94,7 @@ func (sess *session) stop() {
 	sess.mu.Unlock()
 
 	if external {
+		keepErr := keepExternalBrowser(browserCtx, owned)
 		// RemoteAllocator never owns the external browser process. Cancel only the
 		// AgentDock-created target contexts and disconnect the CDP client.
 		for _, cancel := range pageCancels {
@@ -64,7 +106,7 @@ func (sess *session) stop() {
 		if allocatorCancel != nil {
 			allocatorCancel()
 		}
-		return
+		return keepErr
 	}
 
 	graceful := false
@@ -89,6 +131,7 @@ func (sess *session) stop() {
 	if temporary {
 		_ = os.RemoveAll(profileDir)
 	}
+	return nil
 }
 
 func (sess *session) touch(now time.Time) {

@@ -93,32 +93,32 @@ func contextToolContract(name string, cfg config.Config) (ToolContract, bool) {
 	output["tasks"] = taskIndexSchema()
 	output["workspace"] = map[string]any{"type": "object", "additionalProperties": true, "required": []string{"workspace_id", "root", "runtime", "rules_revision"}}
 	toolcontract.StructuredPagingOutput(output)
-	if cfg.NexusEndpoint == "" {
-		if original, ok := output["dynamic_mcp"].(map[string]any); ok {
-			index := maps.Clone(original)
-			if originalItem, ok := index["items"].(map[string]any); ok {
-				item := maps.Clone(originalItem)
-				if originalProperties, ok := item["properties"].(map[string]any); ok {
-					properties := maps.Clone(originalProperties)
-					properties["scope"] = map[string]any{"type": "string", "const": "agentdock_mcp"}
-					properties["origin"] = map[string]any{"type": "string", "pattern": "^agentdock_mcp:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
-					properties["discover_via"] = map[string]any{"type": "string", "const": "mcp_tool_list"}
-					properties["inspect_via"] = map[string]any{"type": "string", "const": "mcp_tool_inspect"}
-					properties["invoke_via"] = map[string]any{"type": "string", "const": "mcp_tool_call"}
-					properties["revision"] = map[string]any{"type": "string"}
-					properties["server_version"] = map[string]any{"type": "string"}
-					properties["tool_count_known"] = map[string]any{"type": "boolean"}
-					properties["catalog_state"] = toolcontract.OpenObject("Discovered catalog freshness and authority.")
-					if _, exists := properties["source_type"]; !exists {
-						properties["source_type"] = map[string]any{"type": "string"}
-					}
-					if _, exists := properties["plugin_name"]; !exists {
-						properties["plugin_name"] = map[string]any{"type": "string"}
-					}
-					item["properties"] = properties
-					index["items"] = item
-					output["dynamic_mcp"] = index
+	// 这里校验直连 agentdock_context。即使同时配对 Nexus，直连仍返回完整的动态 MCP 目录。
+	// Nexus Bridge 的精简上下文另有独立契约，不应由配对状态切换本地校验规则。
+	if original, ok := output["dynamic_mcp"].(map[string]any); ok {
+		index := maps.Clone(original)
+		if originalItem, ok := index["items"].(map[string]any); ok {
+			item := maps.Clone(originalItem)
+			if originalProperties, ok := item["properties"].(map[string]any); ok {
+				properties := maps.Clone(originalProperties)
+				properties["scope"] = map[string]any{"type": "string", "const": "agentdock_mcp"}
+				properties["origin"] = map[string]any{"type": "string", "pattern": "^agentdock_mcp:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"}
+				properties["discover_via"] = map[string]any{"type": "string", "const": "mcp_tool_list"}
+				properties["inspect_via"] = map[string]any{"type": "string", "const": "mcp_tool_inspect"}
+				properties["invoke_via"] = map[string]any{"type": "string", "const": "mcp_tool_call"}
+				properties["revision"] = map[string]any{"type": "string"}
+				properties["server_version"] = map[string]any{"type": "string"}
+				properties["tool_count_known"] = map[string]any{"type": "boolean"}
+				properties["catalog_state"] = toolcontract.OpenObject("Discovered catalog freshness and authority.")
+				if _, exists := properties["source_type"]; !exists {
+					properties["source_type"] = map[string]any{"type": "string"}
 				}
+				if _, exists := properties["plugin_name"]; !exists {
+					properties["plugin_name"] = map[string]any{"type": "string"}
+				}
+				item["properties"] = properties
+				index["items"] = item
+				output["dynamic_mcp"] = index
 			}
 		}
 	}

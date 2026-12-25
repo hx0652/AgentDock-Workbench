@@ -132,8 +132,9 @@ func (s *Service) runtimeSkillInventory(includeFiles bool) (Result, error) {
 	}
 	listFinished := time.Now()
 	var documentTime, fileTime time.Duration
-	items, _ := result["skills"].([]map[string]any)
-	for _, item := range items {
+	rawItems, _ := result["skills"].([]map[string]any)
+	items := make([]map[string]any, 0, len(rawItems))
+	for _, item := range rawItems {
 		skill, _ := item["skill"].(string)
 		version, _ := item["active_version"].(string)
 		_, owned := item["plugin"]
@@ -175,6 +176,12 @@ func (s *Service) runtimeSkillInventory(includeFiles bool) (Result, error) {
 		}
 		if includeFiles {
 			fileStarted := time.Now()
+			// 仅完整 Runtime 清单需要摘要，控制面板摘要接口不遍历包内容。
+			digest, digestErr := skills.DigestPackageContent(packageDir)
+			if digestErr != nil {
+				return nil, skillToolError(digestErr)
+			}
+			item["content_digest"] = digest
 			files, fileErr := collectRuntimeSkillFiles(packageDir)
 			if fileErr != nil {
 				return nil, fileErr
@@ -182,7 +189,10 @@ func (s *Service) runtimeSkillInventory(includeFiles bool) (Result, error) {
 			item["file_count"] = len(files)
 			fileTime += time.Since(fileStarted)
 		}
+		items = append(items, item)
 	}
+	result["skills"] = items
+	result["count"] = len(items)
 	result["source"] = runtimeAPISource
 	result["summary"] = !includeFiles
 	result["timing_ms"] = map[string]int64{
@@ -220,11 +230,27 @@ func (s *Service) RuntimeSkill(skill string) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	var document skills.SkillDocument
+	if selected.SourceType == managedSourceType {
+		document, err = skills.LoadSkillDocument(selected.Root)
+	} else {
+		document, err = skills.LoadPortableSkillDocument(selected.Root)
+	}
+	if err != nil {
+		return nil, skillToolError(err)
+	}
+	digest, err := skills.DigestPackageContent(selected.Root)
+	if err != nil {
+		return nil, skillToolError(err)
+	}
+	result["content_digest"] = digest
 	files, err := collectRuntimeSkillFiles(selected.Root)
 	if err != nil {
 		return nil, err
 	}
 	result["source"] = runtimeAPISource
+	result["name"] = document.Name
+	result["description"] = document.Description
 	result["files"] = files
 	result["file_count"] = len(files)
 	return addRuntimeSelection(result, selected), nil
