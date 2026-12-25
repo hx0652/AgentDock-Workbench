@@ -41,7 +41,7 @@ struct DesktopView: View {
                     }
                 } else {
                     Section {
-                        TextField("https://你的 Nexus 域名",text:$address)
+                        TextField("NexusDock 地址（HTTPS）",text:$address)
                             .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
                         SecureField("Nexus MCP Access Token",text:$token)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)

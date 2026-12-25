@@ -11,15 +11,25 @@ build)
     arch="$(uname -m)"
     cp Info.plist "$app/Info.plist"
     plutil -replace CFBundleSupportedPlatforms.0 -string iPhoneSimulator "$app/Info.plist"
-    # 模拟器使用独立产物，真机 IPA 始终使用 iphoneos SDK。
+    # 与 Xcode 的模拟器构建一样，将模拟器专用的应用标识放入 __TEXT。
+    # 真机签名时，应用标识由安装者的证书和描述文件决定。
+    bundle="$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")"
+    entitlements="$output/Simulator.xcent"
+    plutil -create xml1 "$entitlements"
+    plutil -insert application-identifier -string "SIMULATOR1.$bundle" "$entitlements"
+    plutil -insert keychain-access-groups -json '[]' "$entitlements"
+    plutil -insert keychain-access-groups.0 -string "SIMULATOR1.$bundle" "$entitlements"
+    plutil -lint "$entitlements"
     xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$arch-apple-ios16.0-simulator" \
-        -sdk "$sdk" -module-name AgentDock Sources/*.swift -o "$app/AgentDock"
+        -sdk "$sdk" -module-name AgentDock -D AGENTDOCK_SIMULATOR_CHECK \
+        -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements" \
+        Sources/*.swift Tests/SimulatorKeychain.swift -o "$app/AgentDock"
     codesign --force --sign - "$app"
     ;;
 boot)
     test -x "$output/AgentDock.app/AgentDock"
-# 只在独立 CI 环境启动已安装运行时中的一台 iPhone。
-device="$(xcrun simctl list devices available -j | python3 -c '
+    # 只在独立 CI 环境启动已安装运行时中的一台 iPhone。
+    device="$(xcrun simctl list devices available -j | python3 -c '
 import json, sys
 devices = json.load(sys.stdin)["devices"]
 phones = [(tuple(map(int, key.split("iOS-")[1].split("-"))), d["name"], d["udid"])
@@ -31,7 +41,7 @@ runtime, name, udid = max(phones)
 print("iPhone simulator", name, "iOS", runtime, file=sys.stderr)
 print(udid)
 ')"
-xcrun simctl bootstatus "$device" -b
+    xcrun simctl bootstatus "$device" -b
     printf '%s\n' "$device" > "$output/simulator-id"
     ;;
 launch)

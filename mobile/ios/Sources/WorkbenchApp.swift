@@ -16,6 +16,9 @@ enum DeviceKey {
         var item: CFTypeRef?
         let status = SecItemCopyMatching(q as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
+        if status == errSecMissingEntitlement {
+            throw DockError("当前签名缺少钥匙串权限（-34018）。请用匹配的 App ID 和描述文件重新签名后再配对。")
+        }
         guard status == errSecSuccess, let data = item as? Data else {
             throw DockError("无法读取设备钥匙串（\(status)）。请确认签名支持钥匙串。")
         }
@@ -43,6 +46,7 @@ final class Phone: ObservableObject {
     @Published var name = "iPhone"
     @Published var code = ""
     @Published var folder: URL?
+    @Published private(set) var keychainReady = false
     @Published var pending = false
     @Published var online = false
     @Published var active = false
@@ -53,16 +57,22 @@ final class Phone: ObservableObject {
     private var generation = UUID()
 
     init() {
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        SimulatorKeychain.verify()
+        #endif
         do {
             pairing = try DeviceKey.load()
+            keychainReady = true
             if let saved = pairing { address = saved.origin }
         } catch { message = error.localizedDescription }
     }
     func pair() async {
-        guard !pending, pairing == nil else { return }
+        guard !pending, pairing == nil, keychainReady else { return }
         pending = true
         defer { pending = false; code = "" }
         do {
+            // 网络配对会消耗一次性配对码，先确认本地凭据仍可访问。
+            guard try DeviceKey.load() == nil else { throw DockError("检测到已有配对。请重新打开应用以读取。") }
             let saved = try await Transport.pair(Endpoint(address), code:code, name:name)
             try DeviceKey.store(saved)
             pairing = saved
@@ -79,6 +89,7 @@ final class Phone: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func stop() {
+        guard active else { return }
         generation = UUID()
         session?.cancel()
         connection?.stop()
@@ -185,7 +196,7 @@ struct ShareView: View {
                     }
                 } else {
                     Section {
-                        TextField("https://你的 Nexus 域名", text:$phone.address)
+                        TextField("NexusDock 地址（HTTPS）", text:$phone.address)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         TextField("设备名称",text:$phone.name)
                         SecureField("一次性配对码（pair_ 开头）",text:$phone.code)
@@ -194,7 +205,7 @@ struct ShareView: View {
                             .disabled(phone.code.isEmpty || phone.address.isEmpty || phone.pending)
                     } header: { Text("连接 NexusDock") } footer: {
                         Text("在自己的 NexusDock 控制台生成一次性配对码，10 分钟内粘贴完整内容。地址只填 HTTPS 根地址，不含 /mcp。")
-                    }.disabled(phone.pending)
+                    }.disabled(phone.pending || !phone.keychainReady)
                 }
                 Section {
                     Label(phone.folder?.lastPathComponent ?? "本应用的文稿",systemImage:"folder")
