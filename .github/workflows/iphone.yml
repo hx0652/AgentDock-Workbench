@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -32,3 +32,11 @@ jobs:
             ${{ runner.temp }}/iphone/*.sha256
           if-no-files-found: error
           retention-days: 30
+      - name: Install and launch a separate Simulator build
+        run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentDock-iPhone-simulator-launch
+          path: ${{ runner.temp }}/iphone-simulator/launch.png
+          if-no-files-found: error
+          retention-days: 7
