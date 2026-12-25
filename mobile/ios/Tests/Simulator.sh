@@ -23,7 +23,7 @@ build)
     xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$arch-apple-ios16.0-simulator" \
         -sdk "$sdk" -module-name AgentDock -D AGENTDOCK_SIMULATOR_CHECK \
         -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements" \
-        Sources/*.swift Tests/SimulatorKeychain.swift -o "$app/AgentDock"
+        Sources/*.swift Tests/SimulatorKeychain.swift Tests/RemoteEdits.swift -o "$app/AgentDock"
     codesign --force --sign - "$app"
     ;;
 boot)
@@ -53,6 +53,14 @@ launch)
     echo "$result"
     pid="${result##* }"
     [[ "$pid" =~ ^[0-9]+$ ]]
+    data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+    for tick in {1..45}; do
+        if [[ -f "$data/tmp/remote-edits-pass" ]]; then break; fi
+        if ! kill -0 "$pid" 2>/dev/null; then echo "Simulator app exited during checks" >&2; exit 1; fi
+        sleep 1
+    done
+    grep -qx 'PASS' "$data/tmp/remote-edits-pass"
+    echo "PASS: iPhone simulator completed keychain and actual remote file mutation checks"
     sleep 8
     ps -ww -p "$pid" -o command= | grep -F 'AgentDock.app/AgentDock'
     xcrun simctl io "$device" screenshot --type=png "$output/launch.png"

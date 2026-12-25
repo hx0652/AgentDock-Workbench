@@ -12,6 +12,7 @@ enum Checks {
         for invalid in ["123456", String(pairingCode.dropLast()), pairingCode + "=", "pair_" + String(repeating: "/", count: 32)] {
             precondition(!Transport.validPairingCode(invalid))
         }
+        try RemoteEditChecks.run()
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:folder,withIntermediateDirectories:false)

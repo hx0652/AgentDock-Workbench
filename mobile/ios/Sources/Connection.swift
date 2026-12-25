@@ -25,6 +25,7 @@ final class Connection {
     }
 
     func stop() {
+        files.revoke()
         stopped = true
         heartbeat?.cancel()
         heartbeat = nil
@@ -58,7 +59,7 @@ final class Connection {
         }
         defer { timeout.cancel() }
         do {
-            try await send(NodeProtocol.hello(device: device))
+            try await send(NodeProtocol.hello(device: device, writable: files.canWrite))
             let frame = try await receive()
             timeout.cancel()
             guard frame["type"] as? String == "node.ready",
@@ -125,7 +126,13 @@ final class Connection {
         guard !stopped, !Task.isCancelled else { return }
         do {
             try await send(result)
-            changed(String(name.prefix(48)) + (result["type"] as? String == "tool.result" ? " · 已返回" : " · 已拒绝"))
+            let success = result["type"] as? String == "tool.result"
+            if name == "ios_write_file" || name == "ios_apply_patch" {
+                let path = ((request["arguments"] as? Object)?["arguments"] as? Object)?["path"] as? String
+                changed((success ? "已写入并核对 · " : "写入未确认 · ") + String((path ?? "").prefix(140)))
+            } else {
+                changed(String(name.prefix(48)) + (success ? " · 已返回" : " · 已拒绝"))
+            }
         } catch {
             if !Task.isCancelled { failure = error; stop() }
         }

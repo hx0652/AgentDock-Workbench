@@ -48,6 +48,7 @@ final class Phone: ObservableObject {
     @Published var folder: URL?
     @Published private(set) var keychainReady = false
     @Published var pending = false
+    @Published var allowEdits = false
     @Published var online = false
     @Published var active = false
     @Published var message = ""
@@ -89,6 +90,7 @@ final class Phone: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func stop() {
+        allowEdits = false
         guard active else { return }
         generation = UUID()
         session?.cancel()
@@ -108,12 +110,14 @@ final class Phone: ObservableObject {
             let dir: URL
             if let folder { dir = folder }
             else { dir = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) }
-            let files = try NodeFiles(folder: dir, picked: folder != nil)
+            let writable = allowEdits
+            let originals = writable ? try OriginalStore.local() : nil
+            let files = try NodeFiles(folder: dir, picked: folder != nil, writable: originals)
             let selected = folder != nil
             let bridge = try Connection(pairing: pairing, files: files, info: {
                 let device = UIDevice.current
                 var data: Object = ["device":device.model, "os":device.systemName,"os_version":device.systemVersion,
-                                    "app_version":NodeProtocol.appVersion,"read_only":true,
+                                    "app_version":NodeProtocol.appVersion,
                                     "scope":selected ? "selected_folder" : "app_documents",
                                     "low_power_mode":ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "language":Locale.current.identifier,"time_zone":TimeZone.current.identifier]
@@ -138,7 +142,7 @@ final class Phone: ObservableObject {
                     try await bridge.run(device:pairing.deviceID) {
                         guard let self, self.generation == key else { return }
                         self.online = true
-                        self.message = "共享已开启，电脑可以只读访问当前目录。"
+                        self.message = writable ? "允许电脑在当前目录新建和修改文件，停止共享即撤销。" : "共享已开启，电脑可以只读访问当前目录。"
                     }
                 } catch {
                     guard let self, self.generation == key else { return }
@@ -163,6 +167,17 @@ struct WorkbenchApp: App {
             }
             .tint(.indigo)
             .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() } }
+            #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+            .task {
+                do {
+                    try await Task.detached(priority:.userInitiated) {
+                        try RemoteEditChecks.run()
+                        let report = FileManager.default.temporaryDirectory.appendingPathComponent("remote-edits-pass")
+                        try Data("PASS".utf8).write(to:report, options:.atomic)
+                    }.value
+                } catch { preconditionFailure("Simulator file edit tests failed: \(error)") }
+            }
+            #endif
             .onChange(of: phase) { state in
                 if state == .background {
                     phone.stop()
@@ -179,13 +194,14 @@ struct ShareView: View {
     @ObservedObject var phone: Phone
     @State private var choosing = false
     @State private var forgetting = false
+    @State private var granting = false
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Label(phone.online ? "在线 · 只读共享" : (phone.active ? "正在连接" : "本机未共享"),
+                    Label(phone.online ? (phone.allowEdits ? "在线 · 可新建和修改" : "在线 · 只读共享") : (phone.active ? "正在连接" : "本机未共享"),
                           systemImage: phone.online ? "antenna.radiowaves.left.and.right" : "iphone")
-                        .font(.headline).foregroundStyle(phone.online ? Color.green : Color.primary)
+                        .font(.headline).foregroundStyle(phone.online ? (phone.allowEdits ? Color.orange : Color.green) : Color.primary)
                     if !phone.message.isEmpty { Text(phone.message).font(.callout).textSelection(.enabled) }
                 }
                 if let pair = phone.pairing {
@@ -210,13 +226,35 @@ struct ShareView: View {
                 Section {
                     Label(phone.folder?.lastPathComponent ?? "本应用的文稿",systemImage:"folder")
                     Button("从「文件」选择文件夹") { choosing = true }.disabled(phone.active)
-                    if phone.folder != nil { Button("改为应用文稿") { phone.folder = nil }.disabled(phone.active) }
-                } header: { Text("允许电脑读取的范围") } footer: {
-                    Text("上线期间，获准使用此 Nexus 的客户端可查看设备概况，列举、读取所选目录下的普通文件。隐藏项和链接不共享。切到后台会下线。")
+                    if phone.folder != nil { Button("改为应用文稿") { phone.allowEdits = false; phone.folder = nil }.disabled(phone.active) }
+                    Picker("共享权限", selection:$phone.allowEdits) {
+                        Text("只读").tag(false)
+                        Text("允许新建和修改").tag(true)
+                    }.pickerStyle(.segmented).disabled(phone.active)
+                } header: { Text("本次共享范围") } footer: {
+                    Text(phone.allowEdits
+                         ? "已授权的 Nexus 客户端可在此目录下写入文件。每个被覆盖的文件保留最近一份原件。停止共享或进入后台后恢复只读。"
+                         : "已授权的 Nexus 客户端可查看设备概况和共享目录内的普通文件。隐藏项和链接不共享，进入后台会下线。")
                 }
                 Section {
                     if phone.active { Button("停止共享",role:.destructive) { phone.stop() } }
-                    else { Button("上线共享") { phone.start() }.disabled(phone.pairing == nil) }
+                    else {
+                        Button(phone.allowEdits ? "开启读写共享…" : "上线共享") {
+                            if phone.allowEdits { granting = true }
+                            else { phone.start() }
+                        }.disabled(phone.pairing == nil)
+                        .confirmationDialog("允许本次远程写入？",isPresented:$granting,titleVisibility:.visible) {
+                            Button("允许并上线共享",role:.destructive) { phone.start() }
+                            Button("取消",role:.cancel) { phone.allowEdits = false }
+                        } message: {
+                            Text("已授权的 Nexus 客户端能读取、新建和覆盖「" + (phone.folder?.lastPathComponent ?? "本应用的文稿") + "」及子目录内的普通文件。不会逐次询问。请确认共享范围。")
+                        }
+                    }
+                    NavigationLink {
+                        OriginalsView()
+                    } label: {
+                        Label("查看与导出修改前的原件", systemImage:"clock.arrow.circlepath")
+                    }.disabled(phone.active)
                 }
                 if !phone.history.isEmpty {
                     Section("最近访问 · 仅本次运行") {
@@ -226,7 +264,7 @@ struct ShareView: View {
             }
             .navigationTitle("AgentDock")
             .fileImporter(isPresented:$choosing, allowedContentTypes:[.folder]) { result in
-                do { phone.folder = try result.get() } catch { phone.message = error.localizedDescription }
+                do { phone.allowEdits = false; phone.folder = try result.get() } catch { phone.message = error.localizedDescription }
             }
             .confirmationDialog("移除本机保存的配对凭据？服务器上的节点需要另行撤销。",isPresented:$forgetting,titleVisibility:.visible) {
                 Button("解除本机配对",role:.destructive) { phone.forget() }

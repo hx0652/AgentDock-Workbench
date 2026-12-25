@@ -27,11 +27,19 @@ func digest(_ bytes: Data) -> String {
 
 // 一次共享固定在同一目录描述符。即使目录被替换，也不跟随符号链接。
 final class NodeFiles: @unchecked Sendable {
-    private let root: Int32
+    let root: Int32
+    let folder: URL
+    let originals: OriginalStore?
+    let writeLock = NSLock()
+    private let accessLock = NSLock()
+    private var revoked = false
     private let scope: URL?
     static let chunk = 48 * 1024
 
-    init(folder: URL, picked: Bool) throws {
+    // 仅本次上线持有写权限。只读会话不创建备份库，也不能在连接中途升级权限。
+    init(folder: URL, picked: Bool, writable: OriginalStore? = nil) throws {
+        self.folder = folder
+        self.originals = writable
         guard folder.isFileURL else { throw DockError("请选择本地可读文件夹") }
         if picked && !folder.startAccessingSecurityScopedResource() {
             throw DockError("未获得所选目录的访问权限，请重新选择。")
@@ -51,25 +59,59 @@ final class NodeFiles: @unchecked Sendable {
         scope?.stopAccessingSecurityScopedResource()
     }
 
-    private static func failure(_ action: String) -> DockError {
+    var canWrite: Bool {
+        accessLock.lock()
+        defer { accessLock.unlock() }
+        return originals != nil && !revoked
+    }
+
+    func revoke() {
+        accessLock.lock()
+        revoked = true
+        accessLock.unlock()
+    }
+
+    // 撤销和最终的原子改名互斥。文件读取、校验和备份不占用这个锁。
+    func commit(_ action: () throws -> Void) throws {
+        accessLock.lock()
+        defer { accessLock.unlock() }
+        try Task.checkCancellation()
+        guard originals != nil && !revoked else { throw DockError("写入已停用") }
+        try action()
+    }
+
+    static func failure(_ action: String) -> DockError {
         DockError(action + " · " + String(cString: strerror(errno)))
     }
 
-    private func openRelative(_ path: String, directory: Bool) throws -> Int32 {
-        guard path.utf8.count <= 1024, !path.contains("\0"), !path.contains("\\"),
-              !path.hasPrefix("/"), !path.isEmpty else { throw DockError("只接受共享目录内的相对路径") }
+    // 按文件系统使用的 UTF-8 分隔符检查路径，避免组合字符影响边界。
+    static func components(_ path: String) throws -> [String] {
+        let raw = path.utf8
+        guard !raw.isEmpty, raw.count <= 1024, !raw.contains(92),
+              !raw.contains(where: { $0 < 32 || $0 == 127 }) else {
+            throw DockError("只接受共享目录内的相对路径")
+        }
+        return try raw.split(separator: 47, omittingEmptySubsequences: false).map { part in
+            guard !part.isEmpty, part.first != 46 else {
+                throw DockError("不允许空路径、隐藏路径或跨目录访问")
+            }
+            return String(decoding: part, as: UTF8.self)
+        }
+    }
+
+    static func revision(_ st: stat) -> String {
+        let mark = "\(st.st_dev):\(st.st_ino):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec):\(st.st_ctimespec.tv_sec):\(st.st_ctimespec.tv_nsec)"
+        return digest(Data(mark.utf8))
+    }
+
+    func openRelative(_ path: String, directory: Bool) throws -> Int32 {
+        let parts = directory && path == "." ? [] : try Self.components(path)
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
-        if directory && path == "." { return fd }
-        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         for (i, part) in parts.enumerated() {
-            guard !part.isEmpty, !part.hasPrefix(".") else {
-                Darwin.close(fd)
-                throw DockError("不允许隐藏路径或跨目录访问")
-            }
             let isDir = directory || i < parts.count - 1
             let flags = O_CLOEXEC | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (isDir ? O_DIRECTORY : 0)
-            let next = openat(fd, String(part), flags)
+            let next = openat(fd, part, flags)
             if next < 0 {
                 let error = Self.failure("无法打开路径")
                 Darwin.close(fd)
@@ -124,8 +166,7 @@ final class NodeFiles: @unchecked Sendable {
         var st = stat()
         guard fstat(fd, &st) == 0 else { throw Self.failure("无法读取文件信息") }
         guard st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1 else { throw DockError("只开放普通文件") }
-        let mark = "\(st.st_dev):\(st.st_ino):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec)"
-        let rev = digest(Data(mark.utf8))
+        let rev = Self.revision(st)
         guard (offset == 0 && revision == nil) || revision == rev else {
             throw DockError("文件已变动或缺少续读版本，请从头读取")
         }
@@ -137,9 +178,9 @@ final class NodeFiles: @unchecked Sendable {
             guard n == data.count else { throw DockError("文件读取不完整") }
         }
         var after = stat()
-        guard fstat(fd, &after) == 0, after.st_size == st.st_size,
-              after.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec,
-              after.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec else { throw DockError("读取期间文件发生变化") }
+        guard fstat(fd, &after) == 0, after.st_nlink == 1, Self.revision(after) == rev else {
+            throw DockError("读取期间文件发生变化")
+        }
         var content: String
         if binary { content = data.base64EncodedString() }
         else {

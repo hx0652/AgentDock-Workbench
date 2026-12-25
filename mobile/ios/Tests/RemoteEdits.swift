@@ -1,0 +1,114 @@
+import Foundation
+
+// 在云端 macOS 与实际 iOS 模拟器上执行相同的文件系统和协议检查。
+enum RemoteEditChecks {
+    static func require(_ condition: Bool, _ label: String) throws {
+        if !condition { throw DockError("检查未通过 · " + label) }
+    }
+
+    static func denied(_ operation: () throws -> Void) throws {
+        do { try operation() } catch is DockError { return }
+        throw DockError("意外允许了被禁止的写入")
+    }
+
+    static func run() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        let shared = base.appendingPathComponent("shared", isDirectory:true)
+        let storage = OriginalStore(directory:base.appendingPathComponent("private",isDirectory:true))
+        let group = shared.appendingPathComponent("配置", isDirectory:true)
+        try fm.createDirectory(at:group,withIntermediateDirectories:true)
+        let path = "配置/规则.conf"
+        let file = group.appendingPathComponent("规则.conf")
+        let initial = "第一行\r\nrouting=auto\r\n最后一行\r\n"
+        let first = initial.replacingOccurrences(of:"routing=auto",with:"routing=direct")
+        let ro = try NodeFiles(folder:shared,picked:false)
+        let rw = try NodeFiles(folder:shared,picked:false,writable:storage)
+        let create: Object = ["path":path,"mode":"create","content":initial]
+        func call(_ files: NodeFiles, _ name: String, _ args: Object) throws -> Object {
+            let req: Object = ["operation":"tool.call","arguments":["tool":name,"arguments":args] as Object]
+            let input = try decodeObject(encodeObject(req))
+            let value = try NodeProtocol.run(input,files:files,info:[:])
+            let response = try NodeProtocol.response(id:"edit-check",value:value)
+            let encoded = try decodeObject(encodeObject(response))
+            guard let result = encoded["result"] as? Object, let out = result["structuredContent"] as? Object
+                else { throw DockError("返回结果缺少 structuredContent") }
+            return out
+        }
+        func version(_ target: String) throws -> String {
+            let read = try call(rw,"ios_read_file",["path":target])
+            guard let rev = read["source_revision"] as? String else { throw DockError("缺少版本") }
+            return rev
+        }
+        let hello = try NodeProtocol.hello(device:"ios-edit-check",writable:rw.canWrite)
+        let desc = hello["hello"] as! Object
+        let specs = desc["tools"] as! [Object]
+        let mutations = specs.filter { ($0["annotations"] as? Object)?["readOnlyHint"] as? Bool == false }
+        try require(mutations.compactMap{$0["name"] as? String} == ["ios_write_file","ios_apply_patch"],"tool annotations")
+        try require(try call(ro,"ios_device_info",[:])["read_only"] as? Bool == true,"read-only info")
+        try require(try call(rw,"ios_device_info",[:])["read_only"] as? Bool == false,"editable info")
+        try denied { _ = try call(ro,"ios_write_file",create) }
+        try require(!fm.fileExists(atPath:file.path),"read-only wrote a file")
+        let made = try call(rw,"ios_write_file",create)
+        try require(made["created"] as? Bool == true && made["verified"] as? Bool == true,"create")
+        try require(try Data(contentsOf:file) == Data(initial.utf8),"create readback")
+        try denied { _ = try call(rw,"ios_write_file",create) }
+        let v1 = try version(path)
+        let patch: Object = ["path":path,"source_revision":v1,"old_text":"routing=auto","new_text":"routing=direct"]
+        try denied { _ = try call(ro,"ios_apply_patch",patch) }
+        try denied { _ = try call(rw,"ios_write_file",["path":path,"mode":"replace","content":"no revision"]) }
+        try denied { _ = try call(rw,"ios_apply_patch",["path":path,"source_revision":v1,"old_text":"行","new_text":"x"]) }
+        try denied { _ = try call(rw,"ios_apply_patch",["path":path,"source_revision":v1,"old_text":"absent","new_text":"x"]) }
+        let updated = try call(rw,"ios_apply_patch",patch)
+        try require(updated["backed_up"] as? Bool == true,"backup result")
+        try require(try Data(contentsOf:file) == Data(first.utf8),"literal CRLF patch")
+        let entries = try storage.entries()
+        try require(entries.count == 1,"backup count")
+        try require(try Data(contentsOf:entries[0].url) == Data(initial.utf8),"backup bytes")
+        try denied { _ = try call(rw,"ios_apply_patch",patch) }
+        try denied { _ = try call(rw,"ios_write_file",["path":path,"mode":"replace","source_revision":v1,"content":"stale"]) }
+        let v2 = try version(path)
+        try require(v2 != v1,"revision did not advance")
+        try denied { _ = try call(rw,"ios_write_file",["path":path,"mode":"replace","source_revision":v2,"content":""]) }
+        try denied { _ = try call(rw,"ios_apply_patch",["path":path,"source_revision":v2,"old_text":first,"new_text":""]) }
+        try denied { _ = try call(rw,"ios_delete_file",["path":path]) }
+        try denied { _ = try call(rw,"ios_write_file",["path":"other","mode":"create","content":"x","force":true]) }
+        try denied { _ = try call(rw,"ios_write_file",["path":"big","mode":"create","content":String(repeating:"x",count:262145)]) }
+        try denied { _ = try call(rw,"ios_write_file",["path":"raw","mode":"create","encoding":"base64","content":"%%%"]) }
+        try require(try Data(contentsOf:file) == Data(first.utf8),"rejections changed contents")
+        let replaced = try call(rw,"ios_write_file",["path":path,"mode":"replace","source_revision":v2,"content":"new"])
+        try require(replaced["verified"] as? Bool == true,"replace result")
+        try require(try Data(contentsOf:file) == Data("new".utf8),"write readback")
+        try require(try Data(contentsOf:entries[0].url) == Data(first.utf8),"most recent original")
+        let binary = try call(rw,"ios_write_file",["path":"image.bin","mode":"create","encoding":"base64","content":"AAH/"])
+        try require(binary["size_bytes"] as? Int == 3,"base64 input")
+        try require(try Data(contentsOf:shared.appendingPathComponent("image.bin")) == Data([0,1,255]),"base64 bytes")
+        let outside = base.appendingPathComponent("owner.txt")
+        try Data("untouched".utf8).write(to:outside)
+        try fm.createSymbolicLink(at:shared.appendingPathComponent("link"),withDestinationURL:outside)
+        try fm.createSymbolicLink(at:shared.appendingPathComponent("escape"),withDestinationURL:base)
+        try fm.linkItem(at:outside,to:shared.appendingPathComponent("hard"))
+        for name in ["../owner.txt","/outside",".secret","./a","配置/../s","配置//a","bad\\path","x\0y",
+                     "link","escape/unwanted","hard","配置","配置/.\u{301}x","missing/b"] {
+            try denied { _ = try call(rw,"ios_write_file",["path":name,"mode":"create","content":"x"]) }
+            try denied { _ = try call(rw,"ios_write_file",["path":name,"mode":"replace","source_revision":v2,"content":"x"]) }
+        }
+        try require(try Data(contentsOf:outside) == Data("untouched".utf8),"external file modified")
+        try require(!fm.fileExists(atPath:base.appendingPathComponent("unwanted").path),"escaped root")
+        // 真实的不可写备份位置，验证备份失败时绝不替换原文件。
+        let broken = OriginalStore(directory:outside.appendingPathComponent("invalid"))
+        let noBackup = try NodeFiles(folder:shared,picked:false,writable:broken)
+        let current = try version(path)
+        var backupFailed = false
+        do { _ = try call(noBackup,"ios_write_file",["path":path,"mode":"replace","source_revision":current,"content":"must fail"]) }
+        catch { backupFailed = true }
+        try require(backupFailed,"backup failure not detected")
+        try require(try Data(contentsOf:file) == Data("new".utf8),"original damaged by backup failure")
+        let siblings = try fm.contentsOfDirectory(atPath:group.path)
+        try require(!siblings.contains(where:{$0.hasPrefix(".agentdock-")}),"staged file left behind")
+        rw.revoke()
+        try denied { _ = try call(rw,"ios_write_file",["path":"blocked","mode":"create","content":"x"]) }
+        try require(!fm.fileExists(atPath:shared.appendingPathComponent("blocked").path),"write after stop")
+        print("PASS: real remote create, replace, UTF-8 patch, backup and readback, stale versions, boundaries and revocation")
+    }
+}
