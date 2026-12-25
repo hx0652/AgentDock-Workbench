@@ -143,10 +143,16 @@ enum Transport {
         return try decodeObject(data)
     }
 
-    static func pair(_ endpoint: Endpoint, code: String, name: String) async throws -> Pairing {
-        guard code.range(of: "^[0-9]{6}$", options: .regularExpression) != nil,
+    static func validPairingCode(_ code: String) -> Bool {
+        // NexusDock 0.9.1 使用 24 个随机字节的无填充 base64url 编码。
+        code.utf8.count == 37 && code.range(of: "^pair_[A-Za-z0-9_-]{32}$", options: .regularExpression) != nil
+    }
+
+    static func pair(_ endpoint: Endpoint, code rawCode: String, name: String) async throws -> Pairing {
+        let code = rawCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard validPairingCode(code),
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, name.count <= 100 else {
-            throw DockError("请填写设备名称和六位配对码")
+            throw DockError("请填写设备名称并粘贴完整的 NexusDock 一次性配对码（pair_ 开头）")
         }
         let id = "ios-" + UUID().uuidString.lowercased()
         let response = try await post(endpoint.url.appendingPathComponent("v1/nodes/pair"),

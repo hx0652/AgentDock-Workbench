@@ -188,11 +188,12 @@ struct ShareView: View {
                         TextField("https://你的 Nexus 域名", text:$phone.address)
                             .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
                         TextField("设备名称",text:$phone.name)
-                        SecureField("六位配对码",text:$phone.code).keyboardType(.numberPad)
+                        SecureField("一次性配对码（pair_ 开头）",text:$phone.code)
+                            .keyboardType(.asciiCapable).textInputAutocapitalization(.never).autocorrectionDisabled()
                         Button("配对这台 iPhone") { Task { await phone.pair() } }
-                            .disabled(phone.code.count != 6 || phone.address.isEmpty || phone.pending)
+                            .disabled(phone.code.isEmpty || phone.address.isEmpty || phone.pending)
                     } header: { Text("连接 NexusDock") } footer: {
-                        Text("在自己的 NexusDock 控制台生成一次性配对码。地址只填 HTTPS 根地址，不含 /mcp。")
+                        Text("在自己的 NexusDock 控制台生成一次性配对码，10 分钟内粘贴完整内容。地址只填 HTTPS 根地址，不含 /mcp。")
                     }.disabled(phone.pending)
                 }
                 Section {

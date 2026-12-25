@@ -7,6 +7,11 @@ enum Checks {
         throw DockError("未拒绝无效输入")
     }
     static func main() throws {
+        let pairingCode = "pair_" + String(repeating: "Z9-_", count: 8)
+        precondition(Transport.validPairingCode(pairingCode))
+        for invalid in ["123456", String(pairingCode.dropLast()), pairingCode + "=", "pair_" + String(repeating: "/", count: 32)] {
+            precondition(!Transport.validPairingCode(invalid))
+        }
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at:folder,withIntermediateDirectories:false)
