@@ -32,8 +32,21 @@ jobs:
             ${{ runner.temp }}/iphone/*.sha256
           if-no-files-found: error
           retention-days: 30
-      - name: Install and launch a separate Simulator build
-        run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator"
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compile for the iPhone Simulator
+        run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator" build
+      - name: Boot an available iPhone
+        timeout-minutes: 12
+        run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator" boot
+      - name: Install, launch and capture the app
+        timeout-minutes: 4
+        run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator" launch
       - uses: actions/upload-artifact@v4
         with:
           name: AgentDock-iPhone-simulator-launch
