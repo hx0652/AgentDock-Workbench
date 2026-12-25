@@ -1,0 +1,158 @@
+import Foundation
+import Darwin
+import CryptoKit
+
+typealias Object = [String: Any]
+
+struct DockError: LocalizedError {
+    let message: String
+    init(_ message: String) { self.message = message }
+    var errorDescription: String? { message }
+}
+
+func encodeObject(_ object: Object) throws -> Data {
+    try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
+}
+
+func decodeObject(_ data: Data) throws -> Object {
+    guard let value = try JSONSerialization.jsonObject(with: data) as? Object else {
+        throw DockError("服务器返回的 JSON 不是对象")
+    }
+    return value
+}
+
+func digest(_ bytes: Data) -> String {
+    "sha256:" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+}
+
+// 一次共享固定在同一目录描述符。即使目录被替换，也不跟随符号链接。
+final class NodeFiles: @unchecked Sendable {
+    private let root: Int32
+    private let scope: URL?
+    static let chunk = 48 * 1024
+
+    init(folder: URL, picked: Bool) throws {
+        guard folder.isFileURL else { throw DockError("请选择本地可读文件夹") }
+        if picked && !folder.startAccessingSecurityScopedResource() {
+            throw DockError("未获得所选目录的访问权限，请重新选择。")
+        }
+        let fd = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else {
+            let error = Self.failure("无法打开共享目录")
+            if picked { folder.stopAccessingSecurityScopedResource() }
+            throw error
+        }
+        root = fd
+        scope = picked ? folder : nil
+    }
+
+    deinit {
+        Darwin.close(root)
+        scope?.stopAccessingSecurityScopedResource()
+    }
+
+    private static func failure(_ action: String) -> DockError {
+        DockError(action + " · " + String(cString: strerror(errno)))
+    }
+
+    private func openRelative(_ path: String, directory: Bool) throws -> Int32 {
+        guard path.utf8.count <= 1024, !path.contains("\0"), !path.contains("\\"),
+              !path.hasPrefix("/"), !path.isEmpty else { throw DockError("只接受共享目录内的相对路径") }
+        var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
+        if directory && path == "." { return fd }
+        let parts = path.split(separator: "/", omittingEmptySubsequences: false)
+        for (i, part) in parts.enumerated() {
+            guard !part.isEmpty, !part.hasPrefix(".") else {
+                Darwin.close(fd)
+                throw DockError("不允许隐藏路径或跨目录访问")
+            }
+            let isDir = directory || i < parts.count - 1
+            let flags = O_CLOEXEC | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (isDir ? O_DIRECTORY : 0)
+            let next = openat(fd, String(part), flags)
+            if next < 0 {
+                let error = Self.failure("无法打开路径")
+                Darwin.close(fd)
+                throw error
+            }
+            Darwin.close(fd)
+            fd = next
+        }
+        return fd
+    }
+
+    func list(_ path: String, offset: Int) throws -> Object {
+        let fd = try openRelative(path, directory: true)
+        guard let dir = fdopendir(fd) else {
+            let error = Self.failure("无法列出目录")
+            Darwin.close(fd)
+            throw error
+        }
+        defer { closedir(dir) }
+        var entries: [(String, String, Int64)] = []
+        while true {
+            try Task.checkCancellation()
+            errno = 0
+            guard let item = readdir(dir) else {
+                if errno != 0 { throw Self.failure("目录读取失败") }
+                break
+            }
+            var rawName = item.pointee.d_name
+            let name = withUnsafeBytes(of: &rawName) { buf in
+                String(decoding: buf.prefix(Int(item.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name.hasPrefix(".") || name.contains("\\") { continue }
+            var info = stat()
+            guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.failure("目录项已变动") }
+            let kind = info.st_mode & S_IFMT
+            guard kind == S_IFDIR || (kind == S_IFREG && info.st_nlink == 1) else { continue }
+            guard entries.count < 10000 else { throw DockError("文件夹过大，请缩小共享范围") }
+            entries.append((name, kind == S_IFDIR ? "directory" : "file", info.st_size))
+        }
+        guard offset >= 0, offset <= entries.count else { throw DockError("目录偏移超出范围") }
+        entries.sort { $0.0.utf8.lexicographicallyPrecedes($1.0.utf8) }
+        let end = min(entries.count, offset + 100)
+        let rows: [Object] = entries[offset..<end].map { name, type, size in
+            ["name": name, "path": path == "." ? name : path + "/" + name, "type": type, "size_bytes": size]
+        }
+        return ["entries": rows, "has_more": end < entries.count, "next_offset": end, "total": entries.count]
+    }
+
+    func read(_ path: String, offset: Int, revision: String?, binary: Bool) throws -> Object {
+        let fd = try openRelative(path, directory: false)
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0 else { throw Self.failure("无法读取文件信息") }
+        guard st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1 else { throw DockError("只开放普通文件") }
+        let mark = "\(st.st_dev):\(st.st_ino):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec)"
+        let rev = digest(Data(mark.utf8))
+        guard (offset == 0 && revision == nil) || revision == rev else {
+            throw DockError("文件已变动或缺少续读版本，请从头读取")
+        }
+        guard offset >= 0, offset <= st.st_size else { throw DockError("文件偏移超出范围") }
+        var data = Data(count: min(Self.chunk, Int(st.st_size) - offset))
+        if !data.isEmpty {
+            let n = data.withUnsafeMutableBytes { buf in pread(fd, buf.baseAddress, buf.count, off_t(offset)) }
+            guard n >= 0 else { throw Self.failure("文件读取失败") }
+            guard n == data.count else { throw DockError("文件读取不完整") }
+        }
+        var after = stat()
+        guard fstat(fd, &after) == 0, after.st_size == st.st_size,
+              after.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec,
+              after.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec else { throw DockError("读取期间文件发生变化") }
+        var content: String
+        if binary { content = data.base64EncodedString() }
+        else {
+            if offset + data.count < st.st_size {
+                for _ in 0..<3 where String(data: data, encoding: .utf8) == nil { data.removeLast() }
+            }
+            guard let text = String(data: data, encoding: .utf8), !text.contains("\0") else {
+                throw DockError("无法按 UTF-8 读取，请使用 base64 编码或检查偏移")
+            }
+            content = text
+        }
+        let next = offset + data.count
+        return ["path": path, "content": content, "encoding": binary ? "base64" : "utf-8",
+                "source_revision": rev, "next_offset": next, "has_more": next < st.st_size, "size_bytes": st.st_size]
+    }
+}

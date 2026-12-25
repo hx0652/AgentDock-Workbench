@@ -1,0 +1,34 @@
+name: iPhone Workbench
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobile/ios/**'
+      - '.github/workflows/iphone.yml'
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Build iPhoneOS arm64 without signing
+        run: |
+          xcodebuild -version
+          bash mobile/ios/build.sh "$RUNNER_TEMP/iphone"
+      - name: Test node protocol, file boundaries and desktop edits
+        run: |
+          cd mobile/ios
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Bridge,Connection,Desktop}.swift Tests/Checks.swift -o "$RUNNER_TEMP/ios-checks"
+          "$RUNNER_TEMP/ios-checks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentDock-Workbench-iPhone-unsigned
+          path: |
+            ${{ runner.temp }}/iphone/*.ipa
+            ${{ runner.temp }}/iphone/*.sha256
+          if-no-files-found: error
+          retention-days: 30
