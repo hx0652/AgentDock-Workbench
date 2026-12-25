@@ -7,6 +7,7 @@ struct DesktopNode: Identifiable {
     let online: Bool
     let capabilities: Set<String>
     let version: String
+    let codexProfiles: [String]
     init(_ row: Object) throws {
         guard let id = row["node_id"] as? String, let name = row["name"] as? String,
               let online = row["online"] as? Bool, let caps = row["capabilities"] as? [String] else {
@@ -17,6 +18,14 @@ struct DesktopNode: Identifiable {
         self.os = row["os"] as? String ?? "未上报"
         self.online = online
         self.capabilities = Set(caps)
+        if let context = row["context"] as? Object, let acp = context["acp"] as? Object,
+           acp["enabled"] as? Bool == true, let profiles = acp["profiles"] as? [Object],
+           Set(["acp_session","acp_prompt","acp_interaction"]).isSubset(of:Set(caps)) {
+            codexProfiles = profiles.compactMap { profile in
+                guard profile["kind"] as? String == "codex", let profileID = profile["id"] as? String, !profileID.isEmpty else { return nil }
+                return profileID
+            }
+        } else { codexProfiles = [] }
         self.version = row["version"] as? String ?? "未上报"
     }
 }
@@ -48,6 +57,10 @@ struct DocumentSnapshot {
             let s = input.replacingOccurrences(of: "\r\n", with: "\n")
             guard !s.contains("\r") else { throw DockError("不支持单独的 CR 换行符") }
             return (s.hasSuffix("\n") ? String(s.dropLast()) : s).components(separatedBy: "\n")
+        }
+        guard text.hasSuffix("\n") == next.hasSuffix("\n"),
+              !text.hasPrefix("\u{feff}"), !next.hasPrefix("\u{feff}") else {
+            throw DockError("保留原有的末尾换行。带 BOM 的文本请在电脑上编辑。")
         }
         let old = try lines(text)
         let new = try lines(next)

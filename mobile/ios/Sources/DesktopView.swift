@@ -103,6 +103,15 @@ struct RemoteFiles: View {
     @State private var operation: Task<Void,Never>?
     var body: some View {
         Form {
+            if snapshot == nil && !node.codexProfiles.isEmpty {
+                Section("电脑上的 Codex") {
+                    ForEach(node.codexProfiles,id:\.self) { profile in
+                        NavigationLink {
+                            CodexView(channel:CodexChannel(client:client,node:node.id,profile:profile),name:node.name)
+                        } label: { Label("向 Codex 发送指令 · " + profile,systemImage:"bubble.left.and.bubble.right") }
+                    }
+                }
+            }
             Section {
                 Text("\(node.os) · AgentDock \(node.version)").font(.caption)
                 Text(node.id).font(.caption.monospaced()).textSelection(.enabled)

@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   ios:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
@@ -22,7 +22,7 @@ jobs:
       - name: Test node protocol, file boundaries and desktop edits
         run: |
           cd mobile/ios
-          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Bridge,Connection,Desktop}.swift Tests/Checks.swift -o "$RUNNER_TEMP/ios-checks"
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Bridge,Connection,Desktop,CodexChannel}.swift Tests/Checks.swift -o "$RUNNER_TEMP/ios-checks"
           "$RUNNER_TEMP/ios-checks"
       - uses: actions/upload-artifact@v4
         with:

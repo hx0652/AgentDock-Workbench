@@ -60,6 +60,17 @@ enum Checks {
         precondition(patch.contains("\n+*** Delete File: other\n"))
         try rejects { _ = try doc.patch(to:"") }
         try rejects { _ = try DocumentSnapshot(["content":"part","truncated":true]) }
+        let desktop = try DesktopNode(["node_id":"n","name":"test","online":true,"capabilities":["acp_session","acp_interaction","acp_prompt"],
+                                       "context":["acp":["enabled":true,"profiles":[["id":"work","kind":"codex"],["id":"x","kind":"other"]]] as Object]])
+        precondition(desktop.codexProfiles == ["work"])
+        let events: [Object] = [["seq":1,"type":"agent_message_chunk","update":["content":["type":"text","text":"Hello"]]],
+                                ["seq":2,"type":"completed"]]
+        let eventData: Object = ["run_id":"r","session_id":"s","next_seq":2,"events":events,"status":"completed","has_more":false]
+        let page = try EventPage(eventData,run:"r",session:"s",cursor:0)
+        precondition(page.text == "Hello" && page.next == 2 && !page.incomplete)
+        try rejects { _ = try EventPage(eventData,run:"other",session:"s",cursor:0) }
+        try rejects { _ = try PermissionItem(["status":"pending","session_id":"different"],session:"s") }
+        print("PASS: Codex profile, event identity, permission isolation")
         print("PASS: endpoint, hello, context, unavailable operations, links, offsets, revisions, UTF-8, binary, patch boundaries")
     }
 }
