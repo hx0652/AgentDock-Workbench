@@ -1,0 +1,53 @@
+name: iPhone Nexus interoperability
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'mobile/ios/Sources/**'
+      - 'tests/iphone-nexus/**'
+      - '.github/workflows/iphone-nexus.yml'
+permissions:
+  contents: read
+jobs:
+  interop:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          repository: uvwt/nexusdock
+          ref: e2770eb77b58f181f64771d4a2c59c1faa5a911c
+          path: nexus-src
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - name: Compile the Swift client for the isolated loopback server
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd mobile/ios
+          # 仅在临时测试构建连接 httptest 的回环地址。真机及模拟器继续严格使用 HTTPS 和 WSS。
+          python3 - <<'PY'
+          import os, pathlib
+          bridge = pathlib.Path("Sources/Bridge.swift").read_text()
+          scheme = 'c.scheme?.lowercased() == "https"'
+          socket = 'c?.scheme = "wss"'
+          assert bridge.count(scheme) == 1 and bridge.count(socket) == 1
+          local = bridge.replace(scheme, 'c.scheme == "http", c.host == "127.0.0.1"').replace(socket, 'c?.scheme = "ws"')
+          (pathlib.Path(os.environ["RUNNER_TEMP"]) / "Loopback.swift").write_text(local)
+          PY
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
+              Sources/{NodeFiles,Originals,FileEdits,Connection,Desktop,CodexChannel}.swift \
+              "$RUNNER_TEMP/Loopback.swift" ../../tests/iphone-nexus/Wire.swift -o "$RUNNER_TEMP/wire"
+      - name: Pair, edit and revoke over NexusDock 0.9.1
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp tests/iphone-nexus/wire_test.go.in nexus-src/internal/httpx/iphone_wire_test.go
+          cd nexus-src
+          WIRE_CHECK="$RUNNER_TEMP/wire" go test -count=1 -run '^TestPhoneWire$' -v -timeout 90s ./internal/httpx
