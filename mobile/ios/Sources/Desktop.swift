@@ -48,7 +48,24 @@ struct DocumentSnapshot {
     }
 
     // 单一文件、单个完整区块。拒绝任何可能变成额外补丁操作的路径。
-    func patch(to next: String) throws -> String {
+    func normalizedDraft(_ draft: String) throws -> String {
+        let originalLF = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let nextLF = draft.replacingOccurrences(of: "\r\n", with: "\n")
+        guard !originalLF.contains("\r"), !nextLF.contains("\r"),
+              originalLF.hasSuffix("\n") == nextLF.hasSuffix("\n") else {
+            throw DockError("请保留文件原有的末尾换行，不支持单独的 CR 换行符")
+        }
+        if text.contains("\r\n") {
+            guard !text.replacingOccurrences(of:"\r\n",with:"").contains("\n") else {
+                throw DockError("文件存在混合行尾，请在电脑端编辑")
+            }
+            return nextLF.replacingOccurrences(of: "\n", with: "\r\n")
+        }
+        return nextLF
+    }
+
+    func patch(to draft: String) throws -> String {
+        let next = try normalizedDraft(draft)
         guard !path.isEmpty, path == path.trimmingCharacters(in: .whitespacesAndNewlines),
               path.rangeOfCharacter(from: .controlCharacters) == nil else { throw DockError("文件路径不可用于补丁") }
         guard !text.isEmpty, !next.isEmpty, !next.contains("\0"), next.utf8.count <= 32768,
@@ -58,8 +75,7 @@ struct DocumentSnapshot {
             guard !s.contains("\r") else { throw DockError("不支持单独的 CR 换行符") }
             return (s.hasSuffix("\n") ? String(s.dropLast()) : s).components(separatedBy: "\n")
         }
-        guard text.hasSuffix("\n") == next.hasSuffix("\n"),
-              !text.hasPrefix("\u{feff}"), !next.hasPrefix("\u{feff}") else {
+        guard !text.hasPrefix("\u{feff}"), !next.hasPrefix("\u{feff}") else {
             throw DockError("保留原有的末尾换行。带 BOM 的文本请在电脑上编辑。")
         }
         let old = try lines(text)
@@ -111,14 +127,15 @@ struct DesktopClient {
     }
 
     func save(node: String, snapshot: DocumentSnapshot, draft: String) async throws -> DocumentSnapshot {
-        let patch = try snapshot.patch(to: draft)
+        let expected = try snapshot.normalizedDraft(draft)
+        let patch = try snapshot.patch(to: expected)
         let check = try await read(node: node, path: snapshot.path)
         guard check.revision == snapshot.revision, check.text.utf8.elementsEqual(snapshot.text.utf8),
               check.path == snapshot.path else { throw DockError("电脑文件已变化，请重新读取并核对更改。") }
         try Task.checkCancellation()
         _ = try await call("apply_patch", node: node, args: ["patch":patch])
         let saved = try await read(node: node, path: snapshot.path)
-        guard saved.text.utf8.elementsEqual(draft.utf8) else {
+        guard saved.text.utf8.elementsEqual(expected.utf8) else {
             throw DockError("已发送补丁，但回读与编辑内容不一致。请在电脑核对行尾及内容，不要重复提交。")
         }
         return saved
