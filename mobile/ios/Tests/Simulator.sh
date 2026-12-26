@@ -49,11 +49,25 @@ launch)
     bundle="$(plutil -extract CFBundleIdentifier raw -o - "$app/Info.plist")"
     device="$(cat "$output/simulator-id")"
     xcrun simctl install "$device" "$app"
-    result="$(xcrun simctl launch "$device" "$bundle")"
+    data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
+    report_launch_failure() {
+        local result=$?
+        if [[ "$result" -ne 0 ]]; then
+            for item in "$data/tmp/simulator-stage" "$output/startup.stderr" "$output/relaunch.stderr"; do
+                if [[ -s "$item" ]]; then
+                    echo "AgentDock simulator diagnostics: $(basename "$item")" >&2
+                    tail -c 5000 "$item" >&2
+                    echo >&2
+                fi
+            done
+        fi
+        exit "$result"
+    }
+    trap report_launch_failure EXIT
+    result="$(xcrun simctl launch --stderr="$output/startup.stderr" "$device" "$bundle")"
     echo "$result"
     pid="${result##* }"
     [[ "$pid" =~ ^[0-9]+$ ]]
-    data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
     for tick in {1..45}; do
         if [[ -f "$data/tmp/remote-edits-pass" ]]; then break; fi
         if ! kill -0 "$pid" 2>/dev/null; then echo "Simulator app exited during check $tick/45" >&2; exit 1; fi
@@ -66,7 +80,7 @@ launch)
     xcrun simctl io "$device" screenshot --type=png "$output/launch.png"
     test -s "$output/launch.png"
     xcrun simctl terminate "$device" "$bundle"
-    second="$(xcrun simctl launch "$device" "$bundle" --verify-relaunch)"
+    second="$(xcrun simctl launch --stderr="$output/relaunch.stderr" "$device" "$bundle" --verify-relaunch)"
     pid="${second##* }"
     [[ "$pid" =~ ^[0-9]+$ ]]
     for tick in {1..60}; do

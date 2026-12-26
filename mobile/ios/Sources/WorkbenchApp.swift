@@ -393,13 +393,19 @@ struct WorkbenchRoot: View {
                     guard phone.sharingMinutes == 245 else { throw DockError("custom duration was not restored") }
                     try await SimulatorBackground.verify(phone.background)
                 } else { phone.sharingMinutes = 245 }
+                try SimulatorBackground.stage("file edits and handoff checks")
                 try await Task.detached(priority:.userInitiated) {
                     try RemoteEditChecks.run()
                     let receipt = CommandLine.arguments.contains("--verify-relaunch") ? "mcp-relaunch-pass" : "remote-edits-pass"
                     let report = FileManager.default.temporaryDirectory.appendingPathComponent(receipt)
                     try Data("PASS".utf8).write(to:report, options:.atomic)
                 }.value
-            } catch { preconditionFailure("Simulator file edit tests failed: \(error)") }
+            } catch {
+                let cause = String(describing:error)
+                do { try SimulatorBackground.stage("Simulator test failure: " + cause) }
+                catch { preconditionFailure("Cannot record simulator failure \(cause): \(error)") }
+                preconditionFailure("Simulator file edit tests failed: \(error)")
+            }
         }
         #endif
         .sheet(item:$phone.incoming) { item in

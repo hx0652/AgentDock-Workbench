@@ -6,7 +6,14 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum SimulatorBackground {
+    // 仅供独立模拟器进程排障，正式包不编入测试代码。不记录令牌、文件内容或连接参数。
+    nonisolated static func stage(_ name: String) throws {
+        let receipt = FileManager.default.temporaryDirectory.appendingPathComponent("simulator-stage")
+        try Data((name + "\n").utf8).write(to:receipt,options:.atomic)
+    }
+
     static func verifyDocumentHandoff(_ phone: Phone) async throws {
+        try stage("scene connected")
         guard UIApplication.shared.delegate is WorkbenchApp,
               UIApplication.shared.connectedScenes.contains(where:{ $0.delegate is WorkbenchScene }),
               !phone.active, !phone.online, !phone.allowEdits, phone.incoming == nil else {
@@ -23,8 +30,10 @@ enum SimulatorBackground {
         let file = try SharedDocuments.local().root.appendingPathComponent("sample-" + UUID().uuidString + ".txt")
         try Data("original".utf8).write(to:file,options:.withoutOverwriting)
         let item = IncomingDocument(url:file,openInPlace:true)
+        try stage("inspecting an original")
         let original = try await Task.detached { try item.inspect() }.value
         let copy = IncomingDocument(url:file,openInPlace:false)
+        try stage("pending and cancelled decisions")
         phone.receiveDocument(copy)
         phone.receiveDocument(item)
         guard phone.incoming?.id == copy.id, !phone.fileMessage.isEmpty, phone.folder == nil else {
@@ -39,6 +48,7 @@ enum SimulatorBackground {
                 throw DockError("confirmation after cancellation changed saved scope")
             }
         }
+        try stage("confirming an original")
         phone.allowEdits = true
         phone.receiveDocument(item)
         guard phone.incoming?.id == item.id, phone.folder == nil else { throw DockError("selected without consent") }

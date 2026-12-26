@@ -252,6 +252,9 @@ enum RemoteEditChecks {
         try verifySelectedFile(base:base)
         try verifyIncomingOriginal(base:base)
         #if os(iOS)
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        try SimulatorBackground.stage("checking pending Inbox visibility")
+        #endif
         try verifyInbox()
         #endif
         let shared = base.appendingPathComponent("shared", isDirectory:true)
