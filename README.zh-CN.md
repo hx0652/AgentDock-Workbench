@@ -10,15 +10,15 @@
 
 AgentDock Workbench 将 ChatGPT、Claude、Codex 等 MCP 客户端连接到本地电脑、远程服务器和移动节点，并在 AgentDock 运行时之上提供以对话为中心的任务管理、工具调用追踪、审批、权限、中途插入、插件管理和多设备协同能力。
 
-[下载发行版](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases) · [最新正式版](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/latest) · [提交问题](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/issues)
+[下载发行版](https://github.com/hx0652/AgentDock-Workbench/releases) · [最新正式版](https://github.com/hx0652/AgentDock-Workbench/releases/latest) · [提交问题](https://github.com/hx0652/AgentDock-Workbench/issues)
 
-[![CI](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/actions/workflows/ci.yml)
-[![GitHub Release](https://img.shields.io/github/v/release/A-m-o-r-F-a-t-i/AgentDock-Workbench?display_name=tag&logo=github)](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases)
-[![License](https://img.shields.io/github/license/A-m-o-r-F-a-t-i/AgentDock-Workbench)](./LICENSE)
+[![CI](https://github.com/hx0652/AgentDock-Workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/hx0652/AgentDock-Workbench/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/hx0652/AgentDock-Workbench?display_name=tag&logo=github)](https://github.com/hx0652/AgentDock-Workbench/releases)
+[![License](https://img.shields.io/github/license/hx0652/AgentDock-Workbench)](./LICENSE)
 
 </div>
 
-> **[ACTOVO v0.0.1 预发布](https://github.com/A-m-o-r-F-a-t-i/actovo/releases/tag/v0.0.1)**已在 [ACTOVO 独立仓库](https://github.com/A-m-o-r-F-a-t-i/actovo)发布。ACTOVO 可以与 AgentDock Workbench 并行安装。Windows、macOS 和 Linux 支持按类别导入旧数据，Android 从空白启动。[迁移说明](https://github.com/A-m-o-r-F-a-t-i/actovo/blob/main/README.zh-CN.md#%E5%AF%BC%E5%85%A5%E9%80%89%E5%AE%9A%E6%95%B0%E6%8D%AE) · [AgentDock Workbench 1.x 发行历史](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases)
+> **[ACTOVO v0.0.1 预发布](https://github.com/A-m-o-r-F-a-t-i/actovo/releases/tag/v0.0.1)**已在 [ACTOVO 独立仓库](https://github.com/A-m-o-r-F-a-t-i/actovo)发布。ACTOVO 可以与 AgentDock Workbench 并行安装。Windows、macOS 和 Linux 支持按类别导入旧数据，Android 从空白启动。[迁移说明](https://github.com/A-m-o-r-F-a-t-i/actovo/blob/main/README.zh-CN.md#%E5%AF%BC%E5%85%A5%E9%80%89%E5%AE%9A%E6%95%B0%E6%8D%AE) · [AgentDock Workbench 1.x 发行历史](https://github.com/hx0652/AgentDock-Workbench/releases)
 
 <p align="center">
   <img
@@ -78,7 +78,7 @@ AgentDock Workbench 将 ChatGPT、Claude、Codex 等 MCP 客户端连接到本�
 | Linux | 无界面 Core 与管理 CLI，适合本机、服务器和脚本化操作。 | 通过发行包或源码构建使用。 |
 | 容器 / VPS | 通过 MCP、CLI、认证和远程连接运行无界面 Core。 | 具体能力取决于所选发行资产与部署环境。 |
 
-　　不同版本与 CPU 架构提供的安装资产可能不同，安装前应核对 Release 的文件列表和说明。当前正式版以 [Latest 发行版](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/latest)为准。
+　　不同版本与 CPU 架构提供的安装资产可能不同，安装前应核对 Release 的文件列表和说明。当前正式版以 [Latest 发行版](https://github.com/hx0652/AgentDock-Workbench/releases/latest)为准。
 
 ## 典型使用场景
 
@@ -91,7 +91,7 @@ AgentDock Workbench 将 ChatGPT、Claude、Codex 等 MCP 客户端连接到本�
 
 ## 快速开始
 
-1. 打开 [Releases](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases)，选择最新正式版。
+1. 打开 [Releases](https://github.com/hx0652/AgentDock-Workbench/releases)，选择最新正式版。
 2. 下载与操作系统和 CPU 架构对应的安装包。
 3. 启动 AgentDock Core；平台提供原生界面时，同时启动 Workbench。
 4. 获取 MCP 地址与 Bearer Token，或完成 OAuth 连接。
@@ -162,7 +162,7 @@ make check
 
 　　GitHub Actions 持续执行集成测试、静态检查、平台构建、安装包生成和发行验证。源码构建、安装包生成、安装测试与正式发布是不同交付状态，源码编译成功不等于安装或升级流程已经验证。
 
-　　可复现的缺陷和功能需求统一提交到 [GitHub Issues](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/issues)。问题涉及执行失败时，应提供 Workbench 版本、操作系统、相关任务或调用状态，以及完成脱敏的日志。
+　　可复现的缺陷和功能需求统一提交到 [GitHub Issues](https://github.com/hx0652/AgentDock-Workbench/issues)。问题涉及执行失败时，应提供 Workbench 版本、操作系统、相关任务或调用状态，以及完成脱敏的日志。
 
 ## 与上游的关系
 

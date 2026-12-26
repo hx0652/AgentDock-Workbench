@@ -1,4 +1,4 @@
-name: Fork desktop installers and Android signature check
+name: Fork installers and in-app updates
 
 on:
   workflow_dispatch:
@@ -37,7 +37,7 @@ jobs:
         shell: pwsh
         run: |
           if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git status --porcelain)) { throw 'Source checkout mismatch' }
-          go test ./cmd/agentdock-shim ./internal/desktopruntime ./internal/tool/skill ./internal/tool/browser
+          go test ./internal/selfupdate ./internal/updateengine ./cmd/agentdock-shim ./internal/desktopruntime ./internal/tool/skill ./internal/tool/browser
           if ($LASTEXITCODE -ne 0) { throw 'Go regression failed' }
           dotnet run --project desktop/windows/control-panel-tests/AgentDock.ControlPanel.Tests.csproj -c Release
           if ($LASTEXITCODE -ne 0) { throw 'Windows policies failed' }
@@ -61,6 +61,8 @@ jobs:
           name: fork-windows
           path: |
             ${{ runner.temp }}/fork-win/release/*Setup-*.exe*
+            ${{ runner.temp }}/fork-win/release/agentdock_windows_*.zip*
+            ${{ runner.temp }}/fork-win/release/install.ps1*
             ${{ runner.temp }}/fork-win/release/verification-windows.json
           if-no-files-found: error
   darwin:
@@ -87,7 +89,7 @@ jobs:
           python-version: '3.12'
       - name: Build and verify native Core
         run: |
-          go test ./internal/tool/skill ./internal/tool/browser
+          go test ./internal/selfupdate ./internal/tool/skill ./internal/tool/browser
           python3 packaging/build-unix-release.py --os darwin --arch "${{ matrix.arch }}" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/native"
       - uses: actions/upload-artifact@v4
         with:
@@ -185,32 +187,102 @@ jobs:
           name: fork-macos
           path: |
             ${{ runner.temp }}/fork-mac/*.dmg*
+            ${{ runner.temp }}/fork-mac/AgentDock-macos-universal.zip*
             ${{ runner.temp }}/fork-mac/verification-macos-app.json
           if-no-files-found: error
-  android:
+  linux:
     if: inputs.mac_core_run == ''
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: Verify original unmodified Android 1.1.9 release
-        shell: bash
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Verify updates and build native Linux packages
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          apk=AgentDock-Workbench-1.1.9-Android.apk
-          curl -fsSL "https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/download/v1.1.9/$apk" -o "$apk"
-          echo "b9b68c63f75a23646f4f42177a72cdfdb9e054edffc9d55fca228a8662946004  $apk" | sha256sum -c -
-          cert="$(jq -er '.certificate_sha256' packaging/android/release-signing.json)"
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          "$signer" verify --print-certs "$apk" | tee signer.txt
-          # 新版 apksigner 将签名者显示为 V3.0 Signer。校验全部证书的唯一完整指纹。
-          fingerprints="$(awk '/certificate SHA-256 digest: / {print $NF}' signer.txt | sort -u)"
-          test "$fingerprints" = "$cert"
-          echo 'Android APK and signing certificate verified'
+          sudo apt-get update
+          sudo apt-get install -y rpm
+          go test ./internal/selfupdate ./internal/updateengine
+          python3 packaging/build-unix-release.py --os linux --arch "$ARCH" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/linux"
+          cp scripts/install/install.sh "$RUNNER_TEMP/linux/"
+          cd "$RUNNER_TEMP/linux"
+          sha256sum install.sh > install.sh.sha256
+          sha256sum -c *.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: upstream-android
-          path: AgentDock-Workbench-1.1.9-Android.apk
+          name: fork-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/linux/*
+          if-no-files-found: error
+
+  android:
+    if: inputs.mac_core_run == ''
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ANDROID_COMPILE_SDK: '37'
+      ANDROID_BUILD_TOOLS: '37.0.0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/download-artifact@v4
+        with:
+          name: fork-linux-arm64
+          path: ${{ runner.temp }}/linux
+      - name: Verify the exact ARM64 Core packaged for Android
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          base = pathlib.Path(os.environ['RUNNER_TEMP']) / 'linux'
+          metadata = json.loads((base / 'verification-linux-arm64.json').read_text())
+          assert metadata['platform'] == 'linux/arm64' and metadata['commit'] == os.environ['GITHUB_SHA']
+          assert metadata['native_execution'] == metadata['core_skill_bootstrap'] == 'passed'
+          archive = base / 'agentdock_linux_arm64.tar.gz'
+          data = archive.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == metadata['assets'][archive.name]
+          pathlib.Path('mobile/android/termux/agentdock-core-arm64.tgz').write_bytes(data)
+          PY
+          bash scripts/ci/parallel-android/prepare-runner-sdk.sh
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+      - name: Check Android and build unsigned APK for workstation signing
+        run: |
+          set -euo pipefail
+          gradle -p mobile/android --no-daemon --stacktrace lintDebug testDebugUnitTest assembleRelease \
+            -PagentdockForkUnsigned=true -PagentdockCandidateSha="$GITHUB_SHA" \
+            -PagentdockCandidateRunId="$GITHUB_RUN_ID" -PagentdockCandidateRunAttempt="$GITHUB_RUN_ATTEMPT"
+          apk=mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+          test -s "$apk"
+          unzip -p "$apk" assets/agentdock-core-arm64.tgz | cmp - "$RUNNER_TEMP/linux/agentdock_linux_arm64.tar.gz"
+          "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/zipalign" -c -P 16 4 "$apk"
+          "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/aapt" dump badging "$apk" | grep "^package: name='dev.agentdock.workbench.hx0652'"
+          git diff --exit-code
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-android-unsigned
+          path: mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error

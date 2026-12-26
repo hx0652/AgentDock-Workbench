@@ -42,9 +42,9 @@ func TestStatusPageRendersConnectionAndResourceLinks(t *testing.T) {
 		"AI Agent task and execution workbench",
 		"Workbench instance is ready.",
 		"https://agentdock.example.com/mcp",
-		"https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench",
-		"https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases",
-		"https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/tree/main/docs",
+		"https://github.com/hx0652/AgentDock-Workbench",
+		"https://github.com/hx0652/AgentDock-Workbench/releases",
+		"https://github.com/hx0652/AgentDock-Workbench/tree/main/docs",
 		`class="state-enabled"`,
 		`class="state-auth"`,
 		`class="resource resource-releases"`,
@@ -88,8 +88,8 @@ func TestStatusPageUsesChineseForChineseBrowserLanguage(t *testing.T) {
 		"版本发布",
 		"下载安装包并查看版本说明。",
 		"查看本分支的架构、权限、安装与开发说明。",
-		`href="https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases"`,
-		`href="https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/tree/main/docs"`,
+		`href="https://github.com/hx0652/AgentDock-Workbench/releases"`,
+		`href="https://github.com/hx0652/AgentDock-Workbench/tree/main/docs"`,
 	} {
 		if !strings.Contains(body, expected) {
 			t.Fatalf("Chinese status page missing %q", expected)

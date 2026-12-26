@@ -46,7 +46,7 @@ def main() -> None:
     for path in ['README.md','README.zh-CN.md']:
         assert re.search(r'^# AgentDock Workbench\b',text(path),re.MULTILINE), path
     installer = text('scripts/install/install.sh')
-    assert 'A-m-o-r-F-a-t-i/AgentDock-Workbench/releases' in installer
+    assert 'hx0652/AgentDock-Workbench/releases' in installer
     assert 'AgentDock Unix 安装与维护入口。' in installer
     publisher = text('scripts/release/publish-workbench.py')
     assert f"PRODUCT = '{PRODUCT}'" in publisher

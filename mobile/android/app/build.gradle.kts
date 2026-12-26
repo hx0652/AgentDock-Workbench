@@ -12,8 +12,9 @@ fun productVersion(): String {
 }
 
 val productVersion = productVersion()
+val forkUnsigned = providers.gradleProperty("agentdockForkUnsigned").orNull?.toBooleanStrict() == true
 val androidVersionCode = providers.gradleProperty("agentdockAndroidVersionCode")
-    .orElse("1010901").get().toInt()
+    .orElse("101100001").get().toInt()
 val candidateSha = providers.gradleProperty("agentdockCandidateSha").orElse("local").get()
 val candidateRunId = providers.gradleProperty("agentdockCandidateRunId").orElse("local").get()
 val candidateRunAttempt = providers.gradleProperty("agentdockCandidateRunAttempt").orElse("1").get()
@@ -54,7 +55,14 @@ android {
         release {
             // Candidate release-shaped APKs intentionally use the Android debug key in CI.
             // They are never publication artifacts and the filename/metadata say test-signed.
-            signingConfig = signingConfigs.getByName("debug")
+            if (forkUnsigned) {
+                // 复刻版使用独立应用标识和本地发行密钥，构建机只生成待签名的 APK。
+                applicationIdSuffix = ".hx0652"
+                buildConfigField("String", "SIGNING_LABEL", "\"hx0652\"")
+                signingConfig = null
+            } else {
+                signingConfig = signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")

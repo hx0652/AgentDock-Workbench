@@ -113,14 +113,14 @@ function Get-ReleaseBaseUrl {
     }
 
     if ($RequestedVersion -eq 'latest') {
-        return 'https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/latest/download'
+        return 'https://github.com/hx0652/AgentDock-Workbench/releases/latest/download'
     }
 
     $normalizedVersion = $RequestedVersion
     if (-not $normalizedVersion.StartsWith('v')) {
         $normalizedVersion = "v$normalizedVersion"
     }
-    return "https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/download/$normalizedVersion"
+    return "https://github.com/hx0652/AgentDock-Workbench/releases/download/$normalizedVersion"
 }
 
 function Get-CloudflaredReleaseBaseUrl {

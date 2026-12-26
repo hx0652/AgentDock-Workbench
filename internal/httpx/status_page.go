@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	agentDockRepositoryURL    = "https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench"
+	agentDockRepositoryURL    = "https://github.com/hx0652/AgentDock-Workbench"
 	agentDockReleasesURL      = agentDockRepositoryURL + "/releases"
 	agentDockDocumentationURL = agentDockRepositoryURL + "/tree/main/docs"
 	statusPageCSP             = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"

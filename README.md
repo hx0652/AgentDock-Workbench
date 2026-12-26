@@ -10,15 +10,15 @@ English | [简体中文](./README.zh-CN.md)
 
 AgentDock Workbench connects ChatGPT, Claude, Codex, and other MCP clients to local computers, remote servers, and mobile nodes. It combines the AgentDock runtime with a conversation-centered control plane for tasks, tool calls, approvals, permissions, mid-task instructions, plugins, and multi-device operations.
 
-[Download releases](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases) · [Latest stable release](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/latest) · [Report an issue](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/issues)
+[Download releases](https://github.com/hx0652/AgentDock-Workbench/releases) · [Latest stable release](https://github.com/hx0652/AgentDock-Workbench/releases/latest) · [Report an issue](https://github.com/hx0652/AgentDock-Workbench/issues)
 
-[![CI](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/actions/workflows/ci.yml)
-[![GitHub Release](https://img.shields.io/github/v/release/A-m-o-r-F-a-t-i/AgentDock-Workbench?display_name=tag&logo=github)](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases)
-[![License](https://img.shields.io/github/license/A-m-o-r-F-a-t-i/AgentDock-Workbench)](./LICENSE)
+[![CI](https://github.com/hx0652/AgentDock-Workbench/actions/workflows/ci.yml/badge.svg)](https://github.com/hx0652/AgentDock-Workbench/actions/workflows/ci.yml)
+[![GitHub Release](https://img.shields.io/github/v/release/hx0652/AgentDock-Workbench?display_name=tag&logo=github)](https://github.com/hx0652/AgentDock-Workbench/releases)
+[![License](https://img.shields.io/github/license/hx0652/AgentDock-Workbench)](./LICENSE)
 
 </div>
 
-> **[ACTOVO v0.0.1 prerelease](https://github.com/A-m-o-r-F-a-t-i/actovo/releases/tag/v0.0.1)** is available from the [independent ACTOVO repository](https://github.com/A-m-o-r-F-a-t-i/actovo). ACTOVO installs alongside AgentDock Workbench. Windows, macOS, and Linux can import selected data. Android starts with a fresh setup. [Migration instructions](https://github.com/A-m-o-r-F-a-t-i/actovo/blob/main/README.md#import-selected-data) · [AgentDock Workbench 1.x releases](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases)
+> **[ACTOVO v0.0.1 prerelease](https://github.com/A-m-o-r-F-a-t-i/actovo/releases/tag/v0.0.1)** is available from the [independent ACTOVO repository](https://github.com/A-m-o-r-F-a-t-i/actovo). ACTOVO installs alongside AgentDock Workbench. Windows, macOS, and Linux can import selected data. Android starts with a fresh setup. [Migration instructions](https://github.com/A-m-o-r-F-a-t-i/actovo/blob/main/README.md#import-selected-data) · [AgentDock Workbench 1.x releases](https://github.com/hx0652/AgentDock-Workbench/releases)
 
 <p align="center">
   <img
@@ -78,7 +78,7 @@ A conversation is resolved from trusted host metadata. Tasks and calls inherit t
 | Linux | Headless Core and management CLI for local, server, and scripted operation. | Available through release packages and source builds. |
 | Containers / VPS | Headless runtime with MCP, CLI, authentication, and remote access options. | Deployment depends on the selected release asset and environment. |
 
-Release assets vary by version and CPU architecture. Check the asset list and release notes before installing. The current stable version is available from [Latest release](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/latest).
+Release assets vary by version and CPU architecture. Check the asset list and release notes before installing. The current stable version is available from [Latest release](https://github.com/hx0652/AgentDock-Workbench/releases/latest).
 
 ## Typical workflows
 
@@ -91,7 +91,7 @@ Release assets vary by version and CPU architecture. Check the asset list and re
 
 ## Quick start
 
-1. Open [Releases](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases) and choose the latest stable release.
+1. Open [Releases](https://github.com/hx0652/AgentDock-Workbench/releases) and choose the latest stable release.
 2. Download the package matching your operating system and CPU architecture.
 3. Start AgentDock Core and, where available, the native Workbench client.
 4. Obtain the MCP endpoint and Bearer Token or complete the OAuth connection flow.
@@ -162,7 +162,7 @@ make check
 
 GitHub Actions performs continuous integration, static checks, platform builds, package construction, and release validation. Platform-specific packaging and installation tests are separate delivery states; a successful source build does not by itself prove that an installer or upgrade path has been validated.
 
-Submit reproducible bugs and feature requests through [GitHub Issues](https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/issues). Include the Workbench version, operating system, relevant call or task state, and redacted logs when they affect the failure.
+Submit reproducible bugs and feature requests through [GitHub Issues](https://github.com/hx0652/AgentDock-Workbench/issues). Include the Workbench version, operating system, relevant call or task state, and redacted logs when they affect the failure.
 
 ## Relationship to upstream
 

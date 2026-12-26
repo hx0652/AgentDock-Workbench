@@ -13,7 +13,7 @@ import zipfile
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[2]
-REPOSITORY = 'A-m-o-r-F-a-t-i/AgentDock-Workbench'
+REPOSITORY = 'hx0652/AgentDock-Workbench'
 PRODUCT = 'AgentDock Workbench'
 ANDROID_RELEASE_CONFIG = Path('packaging/android/release-signing.json')
 
