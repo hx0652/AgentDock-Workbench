@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -141,7 +142,14 @@ func TestBrowserIntegrationRuntimeCloseClosesBrowserService(t *testing.T) {
 	if err := runtime.Close(); err != nil {
 		t.Fatal(err)
 	}
-	afterClose, err := runtime.Call(context.Background(), "browser_snapshot", map[string]any{"session_id": sessionID, "timeout_ms": 1000})
+	// 关闭后，运行时入口必须拒绝新请求。再直接检查浏览器服务，防止入口拒绝掩盖残存会话。
+	args := map[string]any{"session_id": sessionID, "timeout_ms": 1000}
+	_, err := runtime.Call(context.Background(), "browser_snapshot", args)
+	var closing *ToolError
+	if !errors.As(err, &closing) || closing.Code != "RUNTIME_CLOSING" {
+		t.Fatalf("post-close snapshot error = %#v, want RUNTIME_CLOSING", err)
+	}
+	afterClose, err := runtime.browser.HandleSnapshot(context.Background(), args)
 	if err != nil {
 		t.Fatal(err)
 	}
