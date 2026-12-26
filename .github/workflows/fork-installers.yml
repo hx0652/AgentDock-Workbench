@@ -2,15 +2,22 @@ name: Fork desktop installers and Android signature check
 
 on:
   workflow_dispatch:
-  push:
-    branches: ['feature/iphone-workbench']
-    paths: ['.github/workflows/fork-installers.yml']
+    inputs:
+      mac_core_run:
+        description: '仅重新组装通用 DMG 时，填写本仓库已通过双架构构建的运行编号。留空执行完整打包。'
+        required: false
+        type: string
+      mac_source:
+        description: '仅组装 DMG 时，填写上面两份原生 Core 对应的完整提交 SHA。'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   windows:
+    if: inputs.mac_core_run == ''
     runs-on: windows-latest
     timeout-minutes: 50
     env:
@@ -57,6 +64,7 @@ jobs:
             ${{ runner.temp }}/fork-win/release/verification-windows.json
           if-no-files-found: error
   darwin:
+    if: inputs.mac_core_run == ''
     strategy:
       fail-fast: false
       matrix:
@@ -88,11 +96,41 @@ jobs:
           if-no-files-found: error
   macos:
     needs: darwin
-    runs-on: macos-15
+    if: ${{ !cancelled() && ((inputs.mac_core_run == '' && needs.darwin.result == 'success') || (inputs.mac_core_run != '' && needs.darwin.result == 'skipped')) }}
+    runs-on: ${{ inputs.mac_core_run != '' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SOURCE_SHA: ${{ inputs.mac_core_run != '' && inputs.mac_source || github.sha }}
+      CORE_RUN: ${{ inputs.mac_core_run || github.run_id }}
     steps:
+      - name: Confirm the two native builds belong to the same trusted source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CORE_RUN" =~ ^[0-9]+$ && "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          base="repos/$GITHUB_REPOSITORY/actions/runs/$CORE_RUN"
+          gh api "$base" > "$RUNNER_TEMP/source-run.json"
+          gh api "$base/jobs" > "$RUNNER_TEMP/source-jobs.json"
+          python3 - <<'PY'
+          import os, pathlib, json
+          d = pathlib.Path(os.environ['RUNNER_TEMP'])
+          run = json.loads((d / 'source-run.json').read_text())
+          assert run['head_sha'] == os.environ['SOURCE_SHA']
+          assert run['head_repository']['full_name'] == os.environ['GITHUB_REPOSITORY']
+          assert run['path'] == '.github/workflows/fork-installers.yml'
+          assert run['event'] in ('push','workflow_dispatch')
+          jobs = json.loads((d / 'source-jobs.json').read_text())['jobs']
+          for name in ['darwin (arm64, macos-15)', 'darwin (amd64, macos-15-intel)']:
+              assert [j['conclusion'] for j in jobs if j['name'] == name] == ['success'], name
+          PY
       - uses: actions/checkout@v5
         with:
+          ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -104,7 +142,24 @@ jobs:
         with:
           pattern: fork-core-*
           path: ${{ runner.temp }}/payload
+          github-token: ${{ github.token }}
+          run-id: ${{ env.CORE_RUN }}
           merge-multiple: true
+      - name: Verify native identities and hashes before assembly
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 - <<'PY'
+          import os, pathlib, json, hashlib
+          d = pathlib.Path(os.environ['RUNNER_TEMP']) / 'payload'
+          for arch in ('amd64','arm64'):
+              meta = json.loads((d / f'verification-darwin-{arch}.json').read_text())
+              assert meta['commit'] == os.environ['SOURCE_SHA'] and meta['platform'] == 'darwin/' + arch
+              assert meta['native_execution'] == meta['core_skill_bootstrap'] == 'passed'
+              asset = d / f'agentdock_darwin_{arch}.tar.gz'
+              assert hashlib.sha256(asset.read_bytes()).hexdigest() == meta['assets'][asset.name]
+          PY
       - name: Verify cloudflared and build universal DMG
         shell: bash
         env:
@@ -124,7 +179,7 @@ jobs:
             (cd "$RUNNER_TEMP/payload" && shasum -a 256 "cloudflared_darwin_$arch" > "cloudflared_darwin_$arch.sha256")
           done
           zsh packaging/macos/build-app.sh
-          python3 scripts/test/verify-macos-workbench.py "$AGENTDOCK_MACOS_APP_OUTPUT_DIR" "$(go run ./tools/release version)" "$GITHUB_SHA"
+          python3 scripts/test/verify-macos-workbench.py "$AGENTDOCK_MACOS_APP_OUTPUT_DIR" "$(go run ./tools/release version)" "$SOURCE_SHA"
       - uses: actions/upload-artifact@v4
         with:
           name: fork-macos
@@ -133,6 +188,7 @@ jobs:
             ${{ runner.temp }}/fork-mac/verification-macos-app.json
           if-no-files-found: error
   android:
+    if: inputs.mac_core_run == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
