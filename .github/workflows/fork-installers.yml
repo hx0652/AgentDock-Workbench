@@ -1,0 +1,157 @@
+name: Fork desktop installers and Android signature check
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/iphone-workbench']
+    paths: ['.github/workflows/fork-installers.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    env:
+      CGO_ENABLED: '0'
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify checkout, runtime and installer contracts
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA -or (git status --porcelain)) { throw 'Source checkout mismatch' }
+          go test ./cmd/agentdock-shim ./internal/desktopruntime ./internal/tool/skill ./internal/tool/browser
+          if ($LASTEXITCODE -ne 0) { throw 'Go regression failed' }
+          dotnet run --project desktop/windows/control-panel-tests/AgentDock.ControlPanel.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { throw 'Windows policies failed' }
+          & ./scripts/test/test-install-windows.ps1 -StaticOnly
+      - name: Build and verify both Windows installers
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'fork-win'
+          $version = (go run ./tools/release version).Trim()
+          $arches = @('amd64','arm64')
+          & ./packaging/windows/build-windows-release.ps1 -Architectures $arches -OutputDirectory $root
+          $facts = foreach ($arch in $arches) {
+            $r = & ./scripts/test/verify-windows-release-assets.ps1 -ReleaseDirectory (Join-Path $root release) -BuildReport (Join-Path $root build-report.json) -ExpectedVersion $version -ExpectedCommit $env:GITHUB_SHA -ExpectedChannel release -ExpectedAuthenticode unsigned -Architecture $arch -Architectures $arches
+            ($r | Out-String) | ConvertFrom-Json
+          }
+          ConvertTo-Json -InputObject @($facts) -Depth 8 | Set-Content (Join-Path $root 'release/verification-windows.json')
+          git diff --exit-code
+          if ($LASTEXITCODE -ne 0) { throw 'Build modified tracked files' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-windows
+          path: |
+            ${{ runner.temp }}/fork-win/release/*Setup-*.exe*
+            ${{ runner.temp }}/fork-win/release/verification-windows.json
+          if-no-files-found: error
+  darwin:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Build and verify native Core
+        run: |
+          go test ./internal/tool/skill ./internal/tool/browser
+          python3 packaging/build-unix-release.py --os darwin --arch "${{ matrix.arch }}" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/native"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-core-${{ matrix.arch }}
+          path: ${{ runner.temp }}/native/*
+          if-no-files-found: error
+  macos:
+    needs: darwin
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fork-core-*
+          path: ${{ runner.temp }}/payload
+          merge-multiple: true
+      - name: Verify cloudflared and build universal DMG
+        shell: bash
+        env:
+          AGENTDOCK_MACOS_ARCHES: arm64,x86_64
+          AGENTDOCK_MACOS_APP_OUTPUT_DIR: ${{ runner.temp }}/fork-mac
+          AGENTDOCK_MACOS_OFFLINE_PAYLOAD_DIR: ${{ runner.temp }}/payload
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            mkdir -p "$RUNNER_TEMP/cf-$arch"
+            curl -fL "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-darwin-$arch.tgz" -o "$RUNNER_TEMP/cf-$arch.tgz"
+            tar -xzf "$RUNNER_TEMP/cf-$arch.tgz" -C "$RUNNER_TEMP/cf-$arch"
+            binary="$RUNNER_TEMP/cf-$arch/cloudflared"
+            test -f "$binary" && test ! -L "$binary"
+            codesign --verify --strict --deep "$binary"
+            install -m 0755 "$binary" "$RUNNER_TEMP/payload/cloudflared_darwin_$arch"
+            (cd "$RUNNER_TEMP/payload" && shasum -a 256 "cloudflared_darwin_$arch" > "cloudflared_darwin_$arch.sha256")
+          done
+          zsh packaging/macos/build-app.sh
+          python3 scripts/test/verify-macos-workbench.py "$AGENTDOCK_MACOS_APP_OUTPUT_DIR" "$(go run ./tools/release version)" "$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fork-macos
+          path: |
+            ${{ runner.temp }}/fork-mac/*.dmg*
+            ${{ runner.temp }}/fork-mac/verification-macos-app.json
+          if-no-files-found: error
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Verify original unmodified Android 1.1.9 release
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=AgentDock-Workbench-1.1.9-Android.apk
+          curl -fsSL "https://github.com/A-m-o-r-F-a-t-i/AgentDock-Workbench/releases/download/v1.1.9/$apk" -o "$apk"
+          echo "b9b68c63f75a23646f4f42177a72cdfdb9e054edffc9d55fca228a8662946004  $apk" | sha256sum -c -
+          cert="$(jq -er '.certificate_sha256' packaging/android/release-signing.json)"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          "$signer" verify --print-certs "$apk" | tee signer.txt
+          grep -Fx "Signer #1 certificate SHA-256 digest: $cert" signer.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: upstream-android
+          path: AgentDock-Workbench-1.1.9-Android.apk
+          if-no-files-found: error
