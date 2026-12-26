@@ -57,7 +57,6 @@ final class FileAccessPermissionsWindowController: NSWindowController {
         let intro = PermissionUI.detailLabel(
             L10n.text("Check whether AgentDock can access Desktop, Documents, Downloads, and other folders you select.")
         )
-        intro.widthAnchor.constraint(equalToConstant: 600).isActive = true
         contentStack.addArrangedSubview(title)
         contentStack.addArrangedSubview(intro)
         contentStack.addArrangedSubview(PermissionUI.separator())
@@ -98,13 +97,15 @@ final class FileAccessPermissionsWindowController: NSWindowController {
         let fullDiskDetail = PermissionUI.detailLabel(
             L10n.text("Used to access protected data from other applications.")
         )
-        fullDiskDetail.widthAnchor.constraint(equalToConstant: 600).isActive = true
         let fullDiskButton = NSButton(title: L10n.text("Open Full Disk Access settings"), target: self, action: #selector(openFullDiskSettings))
         fullDiskButton.bezelStyle = .rounded
         contentStack.addArrangedSubview(fullDiskTitle)
         contentStack.addArrangedSubview(fullDiskDetail)
         contentStack.addArrangedSubview(fullDiskButton)
 
+        for item in contentStack.arrangedSubviews where item is NSStackView || item is NSBox || item is NSTextField {
+            item.widthAnchor.constraint(equalTo: contentStack.widthAnchor, constant: -52).isActive = true
+        }
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -132,7 +133,7 @@ final class FileAccessPermissionsWindowController: NSWindowController {
             return
         }
         for check in checks {
-            stack.addArrangedSubview(makeFileRow(check))
+            WorkbenchUI.fillWidth(makeFileRow(check), in: stack)
         }
     }
 
@@ -141,14 +142,19 @@ final class FileAccessPermissionsWindowController: NSWindowController {
         title.font = .systemFont(ofSize: 13, weight: .medium)
         let path = PermissionUI.detailLabel(check.url.path)
         path.lineBreakMode = .byTruncatingMiddle
-        path.widthAnchor.constraint(equalToConstant: 430).isActive = true
+        path.maximumNumberOfLines = 1
+        path.toolTip = check.url.path
+        for label in [title, path] {
+            label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        }
         let text = NSStackView(views: [title, path])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 2
+        for label in [title, path] { label.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true }
 
         let status = PermissionUI.statusLabel(check.state.title)
-        status.widthAnchor.constraint(equalToConstant: 88).isActive = true
+        status.widthAnchor.constraint(greaterThanOrEqualToConstant: 88).isActive = true
         switch check.state {
         case .accessible:
             PermissionUI.applyColor(to: status, granted: true)
@@ -160,10 +166,9 @@ final class FileAccessPermissionsWindowController: NSWindowController {
             PermissionUI.applyColor(to: status, granted: nil)
         }
 
-        let row = NSStackView(views: [text, NSView(), status])
+        let row = NSStackView(views: [text, status])
         row.orientation = .horizontal
         row.alignment = .centerY
-        row.widthAnchor.constraint(equalToConstant: 600).isActive = true
         return row
     }
 

@@ -12,10 +12,11 @@ final class UpdateProgressWindowController: NSWindowController {
     init() {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 460, height: 220),
-            styleMask: [.titled],
+            styleMask: [.titled, .resizable],
             backing: .buffered,
             defer: false
         )
+        window.contentMinSize = NSSize(width: 420, height: 220)
         window.title = L10n.text("AgentDock Update")
         window.isReleasedWhenClosed = false
         window.center()
@@ -107,6 +108,9 @@ final class UpdateProgressWindowController: NSWindowController {
         statusLabel.font = .systemFont(ofSize: 13, weight: .medium)
         detailLabel.textColor = .secondaryLabelColor
         detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.isSelectable = true
+        detailLabel.setContentHuggingPriority(.init(1), for: .vertical)
+        detailLabel.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
 
         progressIndicator.style = .bar
         progressIndicator.controlSize = .regular
@@ -144,6 +148,7 @@ final class UpdateProgressWindowController: NSWindowController {
             stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 22),
             stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
             progressIndicator.widthAnchor.constraint(equalTo: stack.widthAnchor),
+            statusLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             detailLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
             buttonRow.widthAnchor.constraint(equalTo: stack.widthAnchor),
         ])

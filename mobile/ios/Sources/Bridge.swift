@@ -3,8 +3,8 @@ import CoreFoundation
 
 struct NodeProtocol {
     static let version = "2"
-    static let appVersion = "1.1.10"
-    static let build = "8"
+    static let appVersion = "1.1.11"
+    static let build = "9"
 
     static func tool(_ name: String, _ description: String, _ properties: Object, _ required: [String], writes: Bool = false) -> Object {
         ["name": name, "description": description,

@@ -41,7 +41,16 @@ final class WorkbenchManagementWindow: NSWindowController, NSWindowDelegate, NST
         let controls = WorkbenchUI.stack(.horizontal)
         for control in [resourceControl, filter, search, workspaceFilter] as [NSView] { controls.addArrangedSubview(control) }
         controls.addArrangedSubview(WorkbenchUI.button(L10n.text("Refresh"), target: self, action: #selector(reload)))
+        controls.setHuggingPriority(.defaultHigh, for: .vertical)
+        for field in [search, workspaceFilter] as [NSTextField] {
+            field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+            field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            field.widthAnchor.constraint(greaterThanOrEqualToConstant: 105).isActive = true
+        }
+        workspaceFilter.widthAnchor.constraint(equalTo: search.widthAnchor).isActive = true
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("resource")); column.title = L10n.text("Resource / State / ID")
+        column.resizingMask = .autoresizingMask
+        table.style = .inset
         table.addTableColumn(column); table.headerView = nil; table.rowHeight = 50
         table.allowsMultipleSelection = true; table.dataSource = self; table.delegate = self
         table.setAccessibilityIdentifier("workbench.manager.table")
@@ -54,7 +63,11 @@ final class WorkbenchManagementWindow: NSWindowController, NSWindowDelegate, NST
         previous.title = L10n.text("Previous page"); previous.target = self; previous.action = #selector(previousPage)
         next.title = L10n.text("Next page"); next.target = self; next.action = #selector(nextPage)
         let footer = WorkbenchUI.stack(.horizontal)
+        footer.setHuggingPriority(.defaultHigh, for: .vertical)
+        status.textColor = WorkbenchPalette.secondaryText
+        status.font = .systemFont(ofSize: 12)
         for control in [previous, next, actions] as [NSView] { footer.addArrangedSubview(control) }
+        footer.addArrangedSubview(NSView())
         footer.addArrangedSubview(WorkbenchUI.button(L10n.text("Copy details"), target: self, action: #selector(copyDetail)))
         footer.addArrangedSubview(WorkbenchUI.button(L10n.text("Export current page"), target: self, action: #selector(exportPage)))
         let stack = WorkbenchUI.stack(.vertical, spacing: 10)

@@ -323,7 +323,6 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         progress.controlSize = .small
         progress.isDisplayedWhenStopped = false
         statusLabel.textColor = .secondaryLabelColor
-        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         statusLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         statusLabel.isHidden = true
@@ -345,7 +344,12 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         applyButton.target = self
         applyButton.action = #selector(applyPressed)
 
-        let footer = NSStackView(views: [logsButton, permissionsButton, advancedButton, externalAgentsButton, progress, statusLabel, NSView(), applyButton])
+        let shortcuts = NSStackView(views: [logsButton, permissionsButton, advancedButton, externalAgentsButton, NSView()])
+        shortcuts.orientation = .horizontal
+        shortcuts.spacing = 10
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 0
+        let footer = NSStackView(views: [progress, statusLabel, NSView(), applyButton])
         footer.orientation = .horizontal
         footer.alignment = .centerY
         footer.spacing = 10
@@ -364,6 +368,7 @@ final class SetupWindowController: NSWindowController, NSWindowDelegate {
         addFullWidth(namedFields, to: contentStack)
         addFullWidth(separator(), to: contentStack)
         addFullWidth(footerSpacer, to: contentStack)
+        addFullWidth(shortcuts, to: contentStack)
         addFullWidth(footer, to: contentStack)
 
         NSLayoutConstraint.activate([

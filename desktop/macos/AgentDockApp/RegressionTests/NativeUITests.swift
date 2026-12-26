@@ -55,12 +55,62 @@ final class NativeUITests: XCTestCase {
         }
         original.setContentSize(NSSize(width: 1100, height: 730))
         try capture(original, name: "xctest-native-narrow.png")
+        let header = try XCTUnwrap(all.first { $0.accessibilityIdentifier() == "workbench.detail.header" })
+        let tabs = try XCTUnwrap(all.first { $0.accessibilityIdentifier() == "workbench.detail.tabs" } as? NSTabView)
+        let timeline = try XCTUnwrap(all.first { $0.accessibilityIdentifier() == "workbench.timeline" } as? NSTableView)
+        XCTAssertGreaterThan(timeline.numberOfRows, 0)
+        let row = try XCTUnwrap(timeline.rowView(atRow: 0, makeIfNecessary: true))
+        XCTAssertTrue(String(describing: type(of: row)).contains("WorkbenchTimelineRow"))
+        XCTAssertEqual(tabs.numberOfTabViewItems, 5)
+        for size in [NSSize(width: 1080, height: 665), NSSize(width: 1390, height: 880)] {
+            original.setContentSize(size)
+            original.contentView?.layoutSubtreeIfNeeded()
+            XCTAssertLessThan(header.bounds.height, 180)
+            XCTAssertGreaterThan(tabs.bounds.height, 370)
+            for index in 0..<tabs.numberOfTabViewItems {
+                tabs.selectTabViewItem(at: index)
+                original.contentView?.layoutSubtreeIfNeeded()
+                let pane = try XCTUnwrap(tabs.selectedTabViewItem?.view)
+                XCTAssertGreaterThan(pane.bounds.width, 260)
+                XCTAssertGreaterThan(pane.bounds.height, 320)
+                if size.width == 1080 { try capture(original, name: "inspector-\(index).png") }
+            }
+        }
         controller.close()
         XCTAssertFalse(original.isVisible)
         controller.present()
         XCTAssertTrue(controller.window === original)
         controller.close()
     }
+    @MainActor func testAuxiliaryWindowSizing() throws {
+        _ = NSApplication.shared
+        let service = ServiceController()
+        let login = MenuLoginAgentController()
+        let controllers: [(String, NSWindowController)] = [
+            ("system", DesktopPermissionsWindowController()),
+            ("files", FileAccessPermissionsWindowController()),
+            ("connection", ExternalAgentAccessWindowController()),
+            ("setup", SetupWindowController(service: service, menuLoginAgent: login, onChanged: {}, onUpdateRequested: {})),
+            ("advanced", AdvancedSettingsWindowController(service: service, menuLoginAgent: login, onChanged: {})),
+            ("progress", UpdateProgressWindowController())
+        ]
+        for (name, controller) in controllers {
+            let window = try XCTUnwrap(controller.window)
+            controller.showWindow(nil)
+            try capture(window, name: "window-\(name).png")
+            let content = try XCTUnwrap(window.contentView)
+            if name == "system" || name == "files" {
+                window.setContentSize(NSSize(width: 610, height: 510))
+                content.layoutSubtreeIfNeeded()
+                let document = try XCTUnwrap(descendants(content).compactMap { $0 as? TopAlignedStackView }.first)
+                for item in document.arrangedSubviews {
+                    XCTAssertLessThanOrEqual(item.frame.maxX, document.bounds.width - 24, name)
+                }
+            }
+            controller.close()
+        }
+    }
+
     @MainActor func testCompletionPanelsAreBoundedAndDeduplicated() async throws {
         _ = NSApplication.shared
         let initial = NSApp.windows.filter { $0.isVisible && $0.title == L10n.text("Completed") }.count
@@ -116,9 +166,28 @@ final class NativeUITests: XCTestCase {
         XCTAssertEqual(check.state, .off)
         XCTAssertTrue(check.isEnabled)
         try capture(editor.window!, name: "xctest-permission-disabled.png")
+        let window = try XCTUnwrap(editor.window)
+        let views = descendants(try XCTUnwrap(window.contentView))
+        let mode = try XCTUnwrap(views.first { $0.accessibilityIdentifier() == "workbench.permission.execution" })
+        let summary = try XCTUnwrap(views.first { $0.accessibilityIdentifier() == "workbench.permission.summary" } as? NSTextField)
+        for size in [NSSize(width: 820, height: 760), NSSize(width: 480, height: 340)] {
+            window.setContentSize(size)
+            window.contentView?.layoutSubtreeIfNeeded()
+            let summaryFrame = summary.convert(summary.bounds, to: nil)
+            let modeFrame = mode.convert(mode.bounds, to: nil)
+            let toggleFrame = check.convert(check.bounds, to: nil)
+            XCTAssertGreaterThan(summaryFrame.height, 10)
+            XCTAssertLessThan(summaryFrame.minY - modeFrame.maxY, 65)
+            XCTAssertLessThan(modeFrame.minY - toggleFrame.maxY, 55)
+            XCTAssertGreaterThan(toggleFrame.height, 8)
+        }
         check.performClick(nil)
         XCTAssertEqual(check.state, .on)
         try capture(editor.window!, name: "xctest-permission-enabled.png")
+        let scroll = try XCTUnwrap(mode.enclosingScrollView)
+        XCTAssertGreaterThan(try XCTUnwrap(scroll.documentView).frame.height, scroll.contentSize.height)
+        window.setContentSize(NSSize(width: 610, height: 710))
+        try capture(window, name: "permission-expanded.png")
         editor.close()
         XCTAssertFalse(RuntimeProtocol.captured().contains { $0.httpMethod == "POST" })
     }

@@ -40,14 +40,14 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
         taskBadge.alignment = .center
         taskBadge.cell?.lineBreakMode = .byTruncatingTail
 
-        statusBanner.enableLayerBackground(WorkbenchPalette.surface, radius: 7)
         statusBanner.alignment = .left
 
         let heading = WorkbenchUI.stack(.vertical, spacing: 4)
-        heading.addArrangedSubview(titleLabel)
-        heading.addArrangedSubview(metadataLabel)
+        heading.setHuggingPriority(.defaultHigh, for: .vertical)
+        WorkbenchUI.fillWidth(titleLabel, in: heading)
+        WorkbenchUI.fillWidth(metadataLabel, in: heading)
         heading.addArrangedSubview(taskBadge)
-        taskBadge.widthAnchor.constraint(lessThanOrEqualToConstant: 430).isActive = true
+        taskBadge.widthAnchor.constraint(lessThanOrEqualTo: heading.widthAnchor).isActive = true
 
         let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("timeline"))
         column.resizingMask = .autoresizingMask
@@ -55,6 +55,8 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
         table.headerView = nil
         table.intercellSpacing = NSSize(width: 0, height: 8)
         table.rowSizeStyle = .custom
+        table.style = .plain
+        table.backgroundColor = .clear
         table.selectionHighlightStyle = .regular
         table.allowsMultipleSelection = false
         table.dataSource = self
@@ -94,8 +96,10 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
         composerHint.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let composerBox = WorkbenchUI.stack(.vertical, spacing: 7)
-        composerBox.addArrangedSubview(composerScroll)
-        composerBox.addArrangedSubview(composerFooter)
+        composerBox.setHuggingPriority(.defaultHigh, for: .vertical)
+        composerBox.edgeInsets = NSEdgeInsets(top: 8, left: 10, bottom: 9, right: 10)
+        WorkbenchUI.fillWidth(composerScroll, in: composerBox, inset: 10)
+        WorkbenchUI.fillWidth(composerFooter, in: composerBox, inset: 10)
         composerBox.enableLayerBackground(WorkbenchPalette.surface, radius: 9)
 
         let stack = WorkbenchUI.stack(.vertical, spacing: 12)
@@ -109,9 +113,9 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
         stack.pinEdges(to: root, insets: NSEdgeInsets(top: 18, left: 18, bottom: 14, right: 18))
         heading.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         statusBanner.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        statusBanner.heightAnchor.constraint(greaterThanOrEqualToConstant: 32).isActive = true
+        statusBanner.setContentHuggingPriority(.required, for: .vertical)
         scroll.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 260).isActive = true
+        scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 156).isActive = true
         composerBox.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         scroll.setContentHuggingPriority(.defaultLow, for: .vertical)
         scroll.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
@@ -123,6 +127,7 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
         let snapshot = model.snapshot
         let conversation = snapshot.selectedConversation
         titleLabel.stringValue = conversation?.title ?? L10n.text("Select a conversation")
+        titleLabel.toolTip = conversation?.title
         metadataLabel.stringValue = conversation?.metadataText ?? L10n.text("Select a conversation in the left workspace pane to inspect its tasks, calls, approvals and supplements.")
         if let task = snapshot.task {
             taskBadge.stringValue = L10n.format("Task · %@ · %@", String(describing: task.title), String(describing: WorkbenchFormatting.state(task.status))) + " · " + task.progressText
@@ -179,6 +184,14 @@ final class WorkbenchTimelineViewController: NSViewController, NSTableViewDataSo
     func numberOfRows(in tableView: NSTableView) -> Int { entries.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat { 82 }
+
+    func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+        let identifier = NSUserInterfaceItemIdentifier("TimelineRow")
+        if let reusable = tableView.makeView(withIdentifier: identifier, owner: self) as? WorkbenchTimelineRow { return reusable }
+        let view = WorkbenchTimelineRow(frame: .zero)
+        view.identifier = identifier
+        return view
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard entries.indices.contains(row) else { return nil }
@@ -268,8 +281,26 @@ private struct WorkbenchTimelineEntry: Equatable {
     }
 }
 
+// 将底色与选中态画在同一行内，保留原生键盘焦点与选择逻辑。
+private final class WorkbenchTimelineRow: NSTableRowView {
+    override func drawBackground(in dirtyRect: NSRect) {
+        WorkbenchPalette.surface.setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 9, yRadius: 9).fill()
+    }
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        guard selectionHighlightStyle != .none else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 9, yRadius: 9)
+        WorkbenchPalette.selectionFill.setFill()
+        path.fill()
+        (isEmphasized ? WorkbenchPalette.selectionLine : WorkbenchPalette.secondaryText).setStroke()
+        path.lineWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
+        path.stroke()
+    }
+}
+
 private final class WorkbenchTimelineCellView: NSTableCellView {
-    // 卡片自行绘制不透明背景，文字不应继承选中行的强调色。
+    // 浅色选中背景仍使用正常的文字颜色。
     override var backgroundStyle: NSView.BackgroundStyle {
         get { super.backgroundStyle }
         set { super.backgroundStyle = .normal }
@@ -283,13 +314,12 @@ private final class WorkbenchTimelineCellView: NSTableCellView {
     init(identifier: NSUserInterfaceItemIdentifier) {
         super.init(frame: .zero)
         self.identifier = identifier
-        enableLayerBackground(WorkbenchPalette.surface, radius: 9)
         marker.wantsLayer = true
         marker.layer?.cornerRadius = 3
         let labels = WorkbenchUI.stack(.vertical, spacing: 3)
-        labels.addArrangedSubview(titleLabel)
-        labels.addArrangedSubview(metadataLabel)
-        labels.addArrangedSubview(previewLabel)
+        WorkbenchUI.fillWidth(titleLabel, in: labels)
+        WorkbenchUI.fillWidth(metadataLabel, in: labels)
+        WorkbenchUI.fillWidth(previewLabel, in: labels)
         addSubview(marker)
         addSubview(labels)
         marker.translatesAutoresizingMaskIntoConstraints = false
@@ -313,14 +343,14 @@ private final class WorkbenchTimelineCellView: NSTableCellView {
             titleLabel.stringValue = call.title
             metadataLabel.stringValue = call.metadataText
             previewLabel.stringValue = Self.preview(call.summary.isEmpty ? call.responseText : call.summary)
-            marker.layer?.backgroundColor = Self.color(call.status).cgColor
+            marker.enableLayerBackground(Self.color(call.status), radius: 3)
             setAccessibilityLabel(call.title)
             setAccessibilityValue(call.metadataText)
         case let .insertion(insertion):
             titleLabel.stringValue = L10n.text("User supplement")
             metadataLabel.stringValue = insertion.detailText
             previewLabel.stringValue = Self.preview(insertion.text)
-            marker.layer?.backgroundColor = WorkbenchPalette.accent.cgColor
+            marker.enableLayerBackground(WorkbenchPalette.accent, radius: 3)
             setAccessibilityLabel(L10n.text("User supplement"))
             setAccessibilityValue(insertion.detailText)
         }

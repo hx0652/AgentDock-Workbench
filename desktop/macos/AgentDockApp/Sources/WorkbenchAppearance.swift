@@ -65,6 +65,8 @@ enum WorkbenchPalette {
     static var primaryText: NSColor { .labelColor }
     static var secondaryText: NSColor { .secondaryLabelColor }
     static var accent: NSColor { .controlAccentColor }
+    static var selectionFill: NSColor { accent.withAlphaComponent(0.12) }
+    static var selectionLine: NSColor { accent.withAlphaComponent(0.62) }
     static var success: NSColor { .systemGreen }
     static var warning: NSColor { .systemOrange }
     static var danger: NSColor { .systemRed }
@@ -114,6 +116,8 @@ enum WorkbenchUI {
         field.maximumNumberOfLines = lines
         field.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
         field.cell?.wraps = lines != 1
+        field.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         field.setAccessibilityLabel(text)
         return field
     }
@@ -154,6 +158,33 @@ enum WorkbenchUI {
         if !editable { text.isAutomaticSpellingCorrectionEnabled = false }
         scroll.documentView = text
         return (scroll, text)
+    }
+
+    // 让可滚动区域接收高度变化，按钮和标签保持本征高度。
+    static func fillWidth(_ child: NSView, in stack: NSStackView, inset: CGFloat = 0) {
+        stack.addArrangedSubview(child)
+        child.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -2 * inset).isActive = true
+    }
+
+    static func section(_ content: NSView, inset: CGFloat = 14) -> NSView {
+        let box = NSView()
+        box.enableLayerBackground(WorkbenchPalette.surface, radius: 10)
+        box.addSubview(content)
+        content.pinEdges(to: box, insets: NSEdgeInsets(top: inset, left: inset, bottom: inset, right: inset))
+        return box
+    }
+
+    static func compactRow(_ views: [NSView]) -> NSStackView {
+        let row = stack(.horizontal, spacing: 6)
+        for view in views {
+            if let button = view as? NSButton {
+                button.controlSize = .small
+                button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            }
+            row.addArrangedSubview(view)
+        }
+        row.setHuggingPriority(.defaultHigh, for: .vertical)
+        return row
     }
 
     static func stack(_ orientation: NSUserInterfaceLayoutOrientation, spacing: CGFloat = 8) -> NSStackView {

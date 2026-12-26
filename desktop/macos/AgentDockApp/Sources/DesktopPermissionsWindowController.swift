@@ -55,11 +55,9 @@ final class DesktopPermissionsWindowController: NSWindowController {
         let intro = PermissionUI.detailLabel(
             L10n.text("AgentDock checks permissions directly. Grant only the permissions required by the features you use; you do not need to enable everything at once.")
         )
-        intro.widthAnchor.constraint(equalToConstant: 580).isActive = true
         contentStack.addArrangedSubview(title)
         contentStack.addArrangedSubview(intro)
         let attribution = PermissionUI.detailLabel(L10n.format("The basic node, ordinary CLI/MCP and task center do not require Screen Recording or Accessibility permission. These checks apply only to the current management app (%@). Permission ownership for Core, helpers and optional Skills must be verified by an actual call; inheritance is not assumed.", String(describing: ProcessInfo.processInfo.processName)))
-        attribution.widthAnchor.constraint(equalToConstant: 580).isActive = true
         contentStack.addArrangedSubview(attribution)
         contentStack.addArrangedSubview(PermissionUI.separator())
 
@@ -73,22 +71,22 @@ final class DesktopPermissionsWindowController: NSWindowController {
         let appManagementDetail = PermissionUI.detailLabel(
             L10n.text("Used to update AgentDock or manage other applications.")
         )
-        appManagementDetail.widthAnchor.constraint(equalToConstant: 380).isActive = true
+        appManagementDetail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let appManagementText = NSStackView(views: [appManagementTitle, appManagementDetail])
         appManagementText.orientation = .vertical
         appManagementText.alignment = .leading
         appManagementText.spacing = 3
+        appManagementDetail.widthAnchor.constraint(equalTo: appManagementText.widthAnchor).isActive = true
         let appManagementButton = NSButton(
             title: L10n.text("Open App Management settings"),
             target: self,
             action: #selector(openAppManagementSettings)
         )
         appManagementButton.bezelStyle = .rounded
-        let appManagementRow = NSStackView(views: [appManagementText, NSView(), appManagementButton])
+        let appManagementRow = NSStackView(views: [appManagementText, appManagementButton])
         appManagementRow.orientation = .horizontal
         appManagementRow.alignment = .centerY
         appManagementRow.spacing = 8
-        appManagementRow.widthAnchor.constraint(equalToConstant: 580).isActive = true
         contentStack.addArrangedSubview(appManagementRow)
         contentStack.addArrangedSubview(PermissionUI.separator())
 
@@ -97,13 +95,11 @@ final class DesktopPermissionsWindowController: NSWindowController {
         let filesDetail = PermissionUI.detailLabel(
             L10n.text("Check whether AgentDock can access Desktop, Documents, Downloads, and other folders you select.")
         )
-        filesDetail.widthAnchor.constraint(equalToConstant: 580).isActive = true
         let filesButton = NSButton(title: L10n.text("Check file access…"), target: self, action: #selector(openFileAccess))
         filesButton.bezelStyle = .rounded
         let filesRow = NSStackView(views: [filesTitle, NSView(), filesButton])
         filesRow.orientation = .horizontal
         filesRow.alignment = .centerY
-        filesRow.widthAnchor.constraint(equalToConstant: 580).isActive = true
         contentStack.addArrangedSubview(filesRow)
         contentStack.addArrangedSubview(filesDetail)
 
@@ -111,9 +107,11 @@ final class DesktopPermissionsWindowController: NSWindowController {
         refreshButton.bezelStyle = .rounded
         let footer = NSStackView(views: [NSView(), refreshButton])
         footer.orientation = .horizontal
-        footer.widthAnchor.constraint(equalToConstant: 580).isActive = true
         contentStack.addArrangedSubview(footer)
 
+        for item in contentStack.arrangedSubviews where item is NSStackView || item is NSBox || item is NSTextField {
+            item.widthAnchor.constraint(equalTo: contentStack.widthAnchor, constant: -52).isActive = true
+        }
         NSLayoutConstraint.activate([
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
@@ -127,14 +125,15 @@ final class DesktopPermissionsWindowController: NSWindowController {
         let title = NSTextField(labelWithString: kind.title)
         title.font = .systemFont(ofSize: 13, weight: .medium)
         let detail = PermissionUI.detailLabel(kind.detail)
-        detail.widthAnchor.constraint(equalToConstant: 330).isActive = true
+        detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         let text = NSStackView(views: [title, detail])
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
+        detail.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
 
         let status = PermissionUI.statusLabel()
-        status.widthAnchor.constraint(equalToConstant: 72).isActive = true
+        status.widthAnchor.constraint(greaterThanOrEqualToConstant: 72).isActive = true
         statusLabels[kind] = status
 
         let request = NSButton(title: L10n.text("Request access"), target: self, action: #selector(requestPermission(_:)))
@@ -144,11 +143,10 @@ final class DesktopPermissionsWindowController: NSWindowController {
         settings.bezelStyle = .rounded
         settings.tag = kind.rawValue
 
-        let row = NSStackView(views: [text, NSView(), status, request, settings])
+        let row = NSStackView(views: [text, status, request, settings])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
-        row.widthAnchor.constraint(equalToConstant: 580).isActive = true
         return row
     }
 

@@ -81,17 +81,18 @@ final class WorkbenchDetailViewController: NSViewController {
         conversationMenu.action = #selector(conversationAction(_:))
         conversationMenu.setAccessibilityLabel(L10n.text("Conversation actions"))
 
-        let headerActions = WorkbenchUI.stack(.horizontal, spacing: 6)
-        for button in [stopButton, approveButton, rejectButton, copyButton, exportButton] {
-            headerActions.addArrangedSubview(button)
-        }
+        let headerActions = WorkbenchUI.compactRow([stopButton, approveButton, rejectButton, NSView(), copyButton, exportButton])
+        let children = WorkbenchUI.button(L10n.text("Child calls"), target: self, action: #selector(openChildren))
+        let navigation = WorkbenchUI.compactRow([conversationMenu, NSView(), children])
+        conversationMenu.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         let header = WorkbenchUI.stack(.vertical, spacing: 5)
-        header.addArrangedSubview(titleLabel)
-        header.addArrangedSubview(subtitleLabel)
-        header.addArrangedSubview(headerActions)
-        header.addArrangedSubview(conversationMenu)
-        header.addArrangedSubview(WorkbenchUI.button(L10n.text("Child calls"), target: self, action: #selector(openChildren)))
+        header.setHuggingPriority(.required, for: .vertical)
+        header.setAccessibilityIdentifier("workbench.detail.header")
+        for row in [titleLabel, subtitleLabel, headerActions, navigation] as [NSView] {
+            WorkbenchUI.fillWidth(row, in: header)
+        }
+        header.setCustomSpacing(10, after: subtitleLabel)
 
         tabs.addTabViewItem(tab(label: L10n.text("Call and output"), view: executionView()))
         tabs.addTabViewItem(tab(label: L10n.text("Task"), view: textTab(taskText, identifier: "workbench.detail.task")))
@@ -99,6 +100,9 @@ final class WorkbenchDetailViewController: NSViewController {
         tabs.addTabViewItem(tab(label: L10n.text("User supplement"), view: insertionView()))
         tabs.addTabViewItem(tab(label: L10n.text("Technical"), view: textTab(technicalText, identifier: "workbench.detail.technical")))
         tabs.tabViewType = .topTabsBezelBorder
+        tabs.controlSize = .small
+        tabs.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        tabs.allowsTruncatedLabels = true
         tabs.setAccessibilityIdentifier("workbench.detail.tabs")
 
         let stack = WorkbenchUI.stack(.vertical, spacing: 10)
@@ -109,7 +113,7 @@ final class WorkbenchDetailViewController: NSViewController {
         stack.pinEdges(to: root, insets: NSEdgeInsets(top: 16, left: 14, bottom: 12, right: 14))
         header.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         tabs.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 390).isActive = true
+        tabs.heightAnchor.constraint(greaterThanOrEqualToConstant: 350).isActive = true
         tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
         tabs.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         view = root
@@ -185,6 +189,8 @@ final class WorkbenchDetailViewController: NSViewController {
         readRequestButton.isEnabled = currentCall != nil && !model.isReadingPayload && model.payloadSlices["request"]?.hasMore != false
         readOutputButton.isEnabled = currentCall != nil && !model.isReadingPayload && model.payloadSlices[outputSource]?.hasMore != false
         reloadOutputButton.isEnabled = currentCall != nil && !model.isReadingPayload
+        titleLabel.toolTip = titleLabel.stringValue
+        subtitleLabel.toolTip = subtitleLabel.stringValue
         updateActions(model)
     }
 
@@ -222,21 +228,29 @@ final class WorkbenchDetailViewController: NSViewController {
         outputText.setAccessibilityIdentifier("workbench.detail.response")
 
         let left = WorkbenchUI.stack(.vertical, spacing: 6)
-        left.addArrangedSubview(WorkbenchUI.label(L10n.text("Call arguments"), font: .systemFont(ofSize: 12, weight: .semibold)))
+        let requestTitle = WorkbenchUI.label(L10n.text("Call arguments"), font: .systemFont(ofSize: 12, weight: .semibold))
         configureButton(readRequestButton, title: L10n.text("Read arguments / Next chunk"), action: #selector(readRequest))
-        left.addArrangedSubview(readRequestButton)
-        left.addArrangedSubview(requestScroll)
+        let insets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        left.edgeInsets = insets
+        WorkbenchUI.fillWidth(WorkbenchUI.compactRow([requestTitle, NSView(), readRequestButton]), in: left, inset: 10)
+        WorkbenchUI.fillWidth(requestScroll, in: left, inset: 10)
         let right = WorkbenchUI.stack(.vertical, spacing: 6)
-        right.addArrangedSubview(WorkbenchUI.label(L10n.text("Actual tool output"), font: .systemFont(ofSize: 12, weight: .semibold)))
+        right.edgeInsets = insets
+        let outputTitle = WorkbenchUI.label(L10n.text("Actual tool output"), font: .systemFont(ofSize: 12, weight: .semibold))
         configureButton(readOutputButton, title: L10n.text("Expand output / Next chunk"), action: #selector(readOutput))
         readOutputButton.setAccessibilityIdentifier("workbench.output.load")
-        right.addArrangedSubview(readOutputButton)
+        WorkbenchUI.fillWidth(WorkbenchUI.compactRow([outputTitle, NSView(), readOutputButton]), in: right, inset: 10)
         configureButton(reloadOutputButton, title: L10n.text("Reload output from start"), action: #selector(reloadOutput))
         reloadOutputButton.setAccessibilityIdentifier("workbench.output.reload")
-        right.addArrangedSubview(reloadOutputButton)
-        right.addArrangedSubview(WorkbenchUI.button(L10n.text("Copy current output chunk"), target: self, action: #selector(copyOutput)))
-        right.addArrangedSubview(payloadCaption)
-        right.addArrangedSubview(outputScroll)
+        let copy = WorkbenchUI.button(L10n.text("Copy current output chunk"), target: self, action: #selector(copyOutput))
+        right.addArrangedSubview(WorkbenchUI.compactRow([reloadOutputButton, copy]))
+        payloadCaption.textColor = WorkbenchPalette.secondaryText
+        WorkbenchUI.fillWidth(payloadCaption, in: right, inset: 10)
+        WorkbenchUI.fillWidth(outputScroll, in: right, inset: 10)
+        for scroll in [requestScroll, outputScroll] {
+            scroll.setContentHuggingPriority(.init(1), for: .vertical)
+            scroll.enableLayerBackground(WorkbenchPalette.elevatedSurface, radius: 6)
+        }
 
         let split = NSSplitView()
         split.isVertical = false
@@ -271,10 +285,12 @@ final class WorkbenchDetailViewController: NSViewController {
             lines: 3
         )
         let stack = WorkbenchUI.stack(.vertical, spacing: 8)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        controls.setHuggingPriority(.required, for: .vertical)
         stack.addArrangedSubview(controls)
-        stack.addArrangedSubview(note)
+        WorkbenchUI.fillWidth(note, in: stack, inset: 10)
         stack.addArrangedSubview(WorkbenchUI.button(L10n.text("Complete permission settings…"), target: self, action: #selector(openPolicy)))
-        stack.addArrangedSubview(scroll)
+        WorkbenchUI.fillWidth(scroll, in: stack, inset: 10)
         return stack
     }
 
@@ -293,8 +309,10 @@ final class WorkbenchDetailViewController: NSViewController {
         controls.addArrangedSubview(retryInsertionButton)
         controls.addArrangedSubview(cancelInsertionButton)
         let stack = WorkbenchUI.stack(.vertical, spacing: 8)
+        stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
+        controls.setHuggingPriority(.required, for: .vertical)
         stack.addArrangedSubview(controls)
-        stack.addArrangedSubview(scroll)
+        WorkbenchUI.fillWidth(scroll, in: stack, inset: 10)
         return stack
     }
 

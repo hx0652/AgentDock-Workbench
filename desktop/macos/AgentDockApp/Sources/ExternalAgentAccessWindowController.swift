@@ -124,6 +124,7 @@ final class ExternalAgentAccessWindowController: NSWindowController, NSWindowDel
         configurationScroll.hasHorizontalScroller = true
         configurationScroll.autohidesScrollers = true
         configurationScroll.documentView = configurationTextView
+        configurationScroll.setContentHuggingPriority(.init(1), for: .vertical)
 
         let actionSpacer = NSView()
         actionSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
@@ -133,7 +134,7 @@ final class ExternalAgentAccessWindowController: NSWindowController, NSWindowDel
         securityNote.textColor = .secondaryLabelColor
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.lineBreakMode = .byWordWrapping
-        statusLabel.maximumNumberOfLines = 2
+        statusLabel.maximumNumberOfLines = 0
 
         let root = NSStackView(views: [
             title,
@@ -145,6 +146,9 @@ final class ExternalAgentAccessWindowController: NSWindowController, NSWindowDel
             securityNote,
             statusLabel,
         ])
+        for item in root.arrangedSubviews where item !== configurationScroll {
+            item.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        }
         root.orientation = .vertical
         root.alignment = .leading
         root.spacing = 12
@@ -161,7 +165,7 @@ final class ExternalAgentAccessWindowController: NSWindowController, NSWindowDel
             root.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
             root.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 20),
             root.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -20),
-            configurationScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 260),
+            configurationScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 110),
         ])
 
         refreshConfiguration()

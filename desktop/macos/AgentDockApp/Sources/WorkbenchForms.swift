@@ -55,7 +55,7 @@ final class WorkbenchPermissionEditor: NSWindowController, NSWindowDelegate {
     private let body = WorkbenchUI.stack(.vertical)
     private let granular = WorkbenchUI.stack(.vertical, spacing: 3)
     private var categories = [String: NSButton]()
-    private let note = WorkbenchUI.label(L10n.text("Reading effective permissions…"), lines: 6)
+    private let note = WorkbenchUI.label(L10n.text("Reading effective permissions…"), font: .systemFont(ofSize: 12), lines: 0)
     private let save = NSButton()
     private var state: WorkbenchPermissionState?
     private var workspaceID = ""
@@ -64,45 +64,91 @@ final class WorkbenchPermissionEditor: NSWindowController, NSWindowDelegate {
     private var writing = false
     init(client: WorkbenchAPIClient) {
         self.client = client
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 760),
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 458),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.title = L10n.text("Permission settings"); window.isReleasedWhenClosed = false
-        window.minSize = NSSize(width: 560, height: 650)
+        window.contentMinSize = NSSize(width: 480, height: 340)
         super.init(window: window); window.delegate = self
-        let stack = WorkbenchUI.stack(.vertical, spacing: 12)
+        let stack = WorkbenchUI.stack(.vertical, spacing: 14)
+        let overview = WorkbenchUI.stack(.vertical, spacing: 10)
+        let rules = WorkbenchUI.stack(.vertical, spacing: 12)
+        overview.addArrangedSubview(WorkbenchUI.label(L10n.text("Permission scope"), font: .systemFont(ofSize: 13, weight: .semibold)))
+        scope.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        scope.setAccessibilityIdentifier("workbench.permission.scope")
+        note.setAccessibilityIdentifier("workbench.permission.summary")
+        note.isSelectable = true
         scope.target = self; scope.action = #selector(scopeChanged)
         scope.setAccessibilityLabel(L10n.text("Permission scope"))
-        stack.addArrangedSubview(scope); stack.addArrangedSubview(note)
-        stack.addArrangedSubview(row(L10n.text("Execution mode"), executionMode))
+        WorkbenchUI.fillWidth(scope, in: overview)
+        WorkbenchUI.fillWidth(note, in: overview)
+        WorkbenchUI.fillWidth(WorkbenchUI.section(overview), in: stack)
+        executionMode.setAccessibilityIdentifier("workbench.permission.execution")
+        WorkbenchUI.fillWidth(row(L10n.text("Execution mode"), executionMode), in: rules)
+        WorkbenchUI.fillWidth(PermissionUI.separator(), in: rules)
         custom.target = self; custom.action = #selector(toggleCustom)
         custom.setAccessibilityIdentifier("workbench.permission.custom")
-        stack.addArrangedSubview(custom)
-        body.addArrangedSubview(row(L10n.text("Filesystem"), filesystem))
-        body.addArrangedSubview(row(L10n.text("Network"), network))
-        body.addArrangedSubview(row(L10n.text("Admission boundary (not an OS sandbox)"), boundary))
-        body.addArrangedSubview(row("Approval Policy", approval))
-        body.addArrangedSubview(row("Approval Reviewer", reviewer))
+        rules.addArrangedSubview(custom)
+        WorkbenchUI.fillWidth(row(L10n.text("Filesystem"), filesystem), in: body)
+        WorkbenchUI.fillWidth(row(L10n.text("Network"), network), in: body)
+        WorkbenchUI.fillWidth(row(L10n.text("Admission boundary (not an OS sandbox)"), boundary), in: body)
+        WorkbenchUI.fillWidth(row("Approval Policy", approval), in: body)
+        WorkbenchUI.fillWidth(row("Approval Reviewer", reviewer), in: body)
         approval.target = self; approval.action = #selector(toggleCustom)
         for (key, title) in [("file_writes", L10n.text("File writes")), ("commands", L10n.text("Command")), ("network", L10n.text("Network")),
                               ("mcp", "MCP"), ("management", L10n.text("Management")), ("other", L10n.text("Other"))] {
             let button = NSButton(checkboxWithTitle: title, target: nil, action: nil)
             categories[key] = button; granular.addArrangedSubview(button)
         }
-        body.addArrangedSubview(granular); stack.addArrangedSubview(body)
-        stack.addArrangedSubview(WorkbenchUI.label(L10n.text("Turning custom settings off preserves their saved values. Execution mode and explicit rules decide permissions. The never policy rejects operations requiring approval. Automatic review uses only the trusted Reviewer configured in Core."), lines: 4))
+        body.addArrangedSubview(granular)
+        WorkbenchUI.fillWidth(body, in: rules)
+        toggleCustom()
+        WorkbenchUI.fillWidth(WorkbenchUI.section(rules), in: stack)
+        let help = WorkbenchUI.label(L10n.text("Turning custom settings off preserves their saved values. Execution mode and explicit rules decide permissions. The never policy rejects operations requiring approval. Automatic review uses only the trusted Reviewer configured in Core."), font: .systemFont(ofSize: 11.5), color: WorkbenchPalette.secondaryText, lines: 0)
+        WorkbenchUI.fillWidth(help, in: stack)
         save.title = L10n.text("Save current scope"); save.target = self; save.action = #selector(saveChanges); save.bezelStyle = .rounded
         let controls = WorkbenchUI.stack(.horizontal)
-        controls.addArrangedSubview(save)
+        controls.addArrangedSubview(NSView())
         controls.addArrangedSubview(WorkbenchUI.button(L10n.text("Read again"), target: self, action: #selector(scopeChanged)))
-        stack.addArrangedSubview(controls)
-        window.contentView?.addSubview(stack)
-        stack.pinEdges(to: window.contentView!, insets: NSEdgeInsets(top: 18, left: 20, bottom: 18, right: 20))
+        controls.addArrangedSubview(save)
+        controls.setHuggingPriority(.required, for: .vertical)
+        guard let content = window.contentView else { return }
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let document = TopAlignedDocumentView()
+        document.translatesAutoresizingMaskIntoConstraints = false
+        scroll.documentView = document
+        document.addSubview(stack)
+        stack.pinEdges(to: document, insets: NSEdgeInsets(top: 18, left: 20, bottom: 14, right: 20))
+        let separator = PermissionUI.separator()
+        for item in [scroll, separator, controls] as [NSView] {
+            item.translatesAutoresizingMaskIntoConstraints = false
+            content.addSubview(item)
+        }
+        NSLayoutConstraint.activate([
+            document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
+            scroll.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            scroll.topAnchor.constraint(equalTo: content.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: separator.topAnchor),
+            separator.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            separator.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            controls.topAnchor.constraint(equalTo: separator.bottomAnchor, constant: 12),
+            controls.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            controls.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -20),
+            controls.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -12)
+        ])
+        window.center()
     }
     required init?(coder: NSCoder) { nil }
     deinit { request?.cancel() }
     private func row(_ title: String, _ control: NSView) -> NSView {
         let row = WorkbenchUI.stack(.horizontal)
-        row.addArrangedSubview(WorkbenchUI.label(title)); row.addArrangedSubview(control)
+        row.addArrangedSubview(WorkbenchUI.label(title, lines: 0))
+        row.addArrangedSubview(NSView())
+        control.widthAnchor.constraint(equalToConstant: 154).isActive = true
+        row.addArrangedSubview(control)
         control.setAccessibilityLabel(title); return row
     }
     func present(workspaceID: String) {

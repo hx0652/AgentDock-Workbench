@@ -370,6 +370,8 @@ final class AdvancedSettingsWindowController: NSWindowController, NSTextFieldDel
         let utilityRow = NSStackView(views: [openLogs, openConfig, NSView()])
         utilityRow.orientation = .horizontal
         utilityRow.spacing = 14
+        statusLabel.lineBreakMode = .byWordWrapping
+        statusLabel.maximumNumberOfLines = 0
 
         let actionRow = NSStackView(views: [progress, statusLabel, NSView(), cancelButton, applyButton])
         actionRow.orientation = .horizontal
@@ -439,7 +441,8 @@ final class AdvancedSettingsWindowController: NSWindowController, NSTextFieldDel
         let row = NSView()
         let label = NSTextField(labelWithString: title)
         label.textColor = .secondaryLabelColor
-        label.lineBreakMode = .byClipping
+        label.lineBreakMode = .byTruncatingTail
+        label.toolTip = title
         label.translatesAutoresizingMaskIntoConstraints = false
         control.translatesAutoresizingMaskIntoConstraints = false
         label.widthAnchor.constraint(equalToConstant: 128).isActive = true

@@ -35,6 +35,10 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
         segmented.action = #selector(viewChanged(_:))
         segmented.selectedSegment = 0
         segmented.segmentStyle = .texturedRounded
+        segmented.controlSize = .small
+        segmented.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        segmented.segmentDistribution = .fillProportionally
+        segmented.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         segmented.setAccessibilityLabel(L10n.text("Conversation view"))
 
         searchField.placeholderString = L10n.text("Search conversations")
@@ -50,7 +54,7 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
         outline.headerView = nil
         outline.rowSizeStyle = .custom
         outline.intercellSpacing = NSSize(width: 0, height: 2)
-        outline.indentationPerLevel = 12
+        outline.indentationPerLevel = 8
         outline.floatsGroupRows = false
         outline.selectionHighlightStyle = .sourceList
         outline.allowsMultipleSelection = false
@@ -65,7 +69,7 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
         scroll.drawsBackground = false
         scroll.borderType = .noBorder
 
-        let heading = WorkbenchUI.label("AgentDock Workbench", font: .systemFont(ofSize: 16, weight: .semibold))
+        let heading = WorkbenchUI.label("AgentDock Workbench", font: .systemFont(ofSize: 14, weight: .semibold))
         let subtitle = WorkbenchUI.label(L10n.text("Task and execution center"), font: .systemFont(ofSize: 11), color: WorkbenchPalette.secondaryText)
         let titleStack = WorkbenchUI.stack(.vertical, spacing: 2)
         titleStack.addArrangedSubview(heading)
@@ -73,11 +77,17 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
 
         let stack = WorkbenchUI.stack(.vertical, spacing: 10)
         stack.alignment = .leading
-        stack.addArrangedSubview(titleStack)
+        titleStack.setHuggingPriority(.defaultHigh, for: .vertical)
+        WorkbenchUI.fillWidth(titleStack, in: stack)
         let actions = WorkbenchUI.stack(.horizontal, spacing: 4)
         actions.addArrangedSubview(WorkbenchUI.button(L10n.text("Collapse all"), target: self, action: #selector(collapseAll)))
         actions.addArrangedSubview(WorkbenchUI.button(L10n.text("History"), target: self, action: #selector(openHistory)))
         actions.addArrangedSubview(WorkbenchUI.button("＋", target: self, action: #selector(addWorkspace)))
+        for case let button as NSButton in actions.arrangedSubviews {
+            button.controlSize = .small
+            button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        }
+        actions.setHuggingPriority(.defaultHigh, for: .vertical)
         stack.addArrangedSubview(actions)
         stack.addArrangedSubview(segmented)
         stack.addArrangedSubview(searchField)
@@ -167,12 +177,20 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
                 value.identifier = identifier
                 let label = WorkbenchUI.label("", font: .systemFont(ofSize: 12, weight: .semibold))
                 label.tag = 1
-                value.addSubview(label)
-                label.pinEdges(to: value, insets: NSEdgeInsets(top: 7, left: 2, bottom: 6, right: 4))
+                let count = WorkbenchUI.label("", font: .monospacedDigitSystemFont(ofSize: 11, weight: .medium), color: WorkbenchPalette.secondaryText)
+                count.tag = 2
+                count.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let row = WorkbenchUI.stack(.horizontal, spacing: 5)
+                row.addArrangedSubview(label)
+                row.addArrangedSubview(NSView())
+                row.addArrangedSubview(count)
+                value.addSubview(row)
+                row.pinEdges(to: value, insets: NSEdgeInsets(top: 5, left: 2, bottom: 5, right: 4))
                 return value
             }()
             let count = root.group.hasMore ? "\(root.group.shown)/\(root.group.total)" : "\(root.group.total)"
-            (cell.viewWithTag(1) as? NSTextField)?.stringValue = "\(root.group.title)   \(count)"
+            (cell.viewWithTag(1) as? NSTextField)?.stringValue = root.group.title
+            (cell.viewWithTag(2) as? NSTextField)?.stringValue = count
             cell.toolTip = root.group.root
             return cell
         }
@@ -319,7 +337,7 @@ private final class WorkbenchSidebarConversationCellView: NSTableCellView {
         let color: NSColor
         if conversation.recentlyActive { color = WorkbenchPalette.success }
         else { color = WorkbenchPalette.secondaryText.withAlphaComponent(0.45) }
-        dot.layer?.backgroundColor = color.cgColor
+        dot.enableLayerBackground(color, radius: 4)
         toolTip = conversation.title + "\n" + conversation.metadataText
         setAccessibilityLabel(conversation.title)
         setAccessibilityValue(conversation.metadataText)
