@@ -113,6 +113,9 @@ enum RemoteEditChecks {
         try denied { _ = try IncomingDocument(url:temp,openInPlace:true).inspect() }
 
         let incoming = IncomingDocument(url:file,openInPlace:true)
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        try SimulatorBackground.stage("inspecting test document for tool call")
+        #endif
         let checked = try incoming.inspect()
         let selected = try checked.confirmed()
         try require(selected.singleFile && checked.document.id == incoming.id,"lost single document identity")
@@ -131,6 +134,9 @@ enum RemoteEditChecks {
         guard let revision = read["source_revision"] as? String else { throw DockError("missing incoming revision") }
         let patch: Object = ["path":name,"old_text":"alpha","new_text":"beta","source_revision":revision]
         try denied { _ = try call(ro,"ios_apply_patch",patch) }
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        try SimulatorBackground.stage("writing test original and verifying backup")
+        #endif
         let result = try call(rw,"ios_apply_patch",patch)
         try require(result["verified"] as? Bool == true && result["backed_up"] as? Bool == true,"missing verification")
         try require(try Data(contentsOf:file) == Data("mode=beta\n".utf8),"did not edit original")
@@ -139,14 +145,16 @@ enum RemoteEditChecks {
         try require(copies.count == 1,"missing backup")
         try require(try Data(contentsOf:copies[0].url) == initial,"incorrect original")
         try denied { _ = try call(rw,"ios_apply_patch",patch) }
-        // 原子替换后旧的待确认书签，即使仍能解析到同名文件，也不再指向最初打开的文件。
+        // 拒绝的原因必须是原件身份发生变化，不能靠文件提供方碰巧拒绝旧书签来通过。
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        try SimulatorBackground.stage("checking identity before resolving a replaced file bookmark")
+        #endif
+        try require(try ShareRoot(files:rw) != checked.identity,"fixture did not replace the original inode")
         do {
             _ = try checked.confirmed()
             throw CheckFailure.changedIdentityAccepted
-        } catch is DockError {
-            // 原件身份不同或旧授权已失效。
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            print("Original bookmark no longer resolves after replacement")
+        } catch let error as DockError {
+            try require(error.message == IncomingDocument.Original.changed.message,"wrong reason for rejected identity")
         }
         print("PASS: document handoff, copy rejection, single original protocol edit, backup, revision and stale selection")
     }
@@ -250,6 +258,9 @@ enum RemoteEditChecks {
         try verifyDocumentAccess(base:base)
         try verifyDirectSharing(base:base)
         try verifySelectedFile(base:base)
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        try SimulatorBackground.stage("checking document handoff inputs")
+        #endif
         try verifyIncomingOriginal(base:base)
         #if os(iOS)
         #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)

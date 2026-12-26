@@ -138,14 +138,19 @@ struct IncomingDocument: Identifiable, Sendable {
         let bookmark: Data
         let identity: ShareRoot
 
-        // 用户可能在确认框停留期间移动或替换了文件。确认时重新打开书签并核对原址和文件身份。
+        static let changed = DockError("文件位置或原件已变动，请从来源重新打开。")
+
+        // 同名文件原子替换后，iOS 可能无法解析指向旧文件项的书签。
+        // 先核对最初 URL 的文件身份，再独立验证书签，两个位置都必须指向原件。
         func confirmed() throws -> FolderGrant.Selection {
             try Task.checkCancellation()
+            let current = try FolderGrant.open(selected:document.url,unavailable:false,originals:nil,singleFile:true)
+            guard try ShareRoot(files:current) == identity else { throw Self.changed }
             let saved = try FolderGrant.Selection.restore(["single":bookmark])
             let files = try FolderGrant.open(selected:saved.url,unavailable:false,originals:nil,singleFile:true)
             guard saved.singleFile, try ShareRoot(files:files) == identity,
                   saved.url.resolvingSymlinksInPath().path == document.url.resolvingSymlinksInPath().path else {
-                throw DockError("文件位置或原件已变动，请从来源重新打开。")
+                throw Self.changed
             }
             return saved
         }

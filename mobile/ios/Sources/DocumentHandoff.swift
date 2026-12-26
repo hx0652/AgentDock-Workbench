@@ -103,7 +103,7 @@ extension Phone {
         guard incoming?.id == original.document.id, !active, !authorizing, !importing else {
             throw DockError("当前请求已变更，未切换共享位置。")
         }
-        completeSelection(.success(grant))
+        completeSelection(.success(grant),verifiedRoot:original.identity)
         guard !accessFailed else { throw DockError(accessNotice) }
         showSharing()
     }

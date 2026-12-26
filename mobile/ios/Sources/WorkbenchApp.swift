@@ -140,7 +140,7 @@ final class Phone: ObservableObject {
         }
     }
 
-    func completeSelection(_ result: Result<FolderGrant.Selection,Error>) {
+    func completeSelection(_ result: Result<FolderGrant.Selection,Error>, verifiedRoot: ShareRoot? = nil) {
         defer { authorizing = false }
         do {
             guard !active else { throw DockError("请先停止本次共享。") }
@@ -151,6 +151,7 @@ final class Phone: ObservableObject {
                 return
             }
             UserDefaults.standard.set(selection.storedValue,forKey:FolderGrant.preference)
+            rootID = verifiedRoot
             folder = selection.url
             singleFile = selection.singleFile
             unavailableFolder = false
@@ -168,6 +169,7 @@ final class Phone: ObservableObject {
     func useDocuments() {
         guard !active else { return }
         UserDefaults.standard.removeObject(forKey:FolderGrant.preference)
+        rootID = nil
         folder = nil
         singleFile = false
         unavailableFolder = false
@@ -402,8 +404,7 @@ struct WorkbenchRoot: View {
                 }.value
             } catch {
                 let cause = String(describing:error)
-                do { try SimulatorBackground.stage("Simulator test failure: " + cause) }
-                catch { preconditionFailure("Cannot record simulator failure \(cause): \(error)") }
+                FileHandle.standardError.write(Data(("Simulator test failure: " + cause + "\n").utf8))
                 preconditionFailure("Simulator file edit tests failed: \(error)")
             }
         }
