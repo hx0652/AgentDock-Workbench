@@ -723,6 +723,16 @@ final class ServiceController: @unchecked Sendable {
             resolved = true
             let descriptor = Darwin.socket(candidate.ai_family, candidate.ai_socktype, candidate.ai_protocol)
             guard descriptor >= 0 else { return false }
+            // 与 Go net.Listen 在 macOS 上的 TCP 选项保持一致。主动关闭的旧连接
+            // 可能还在 TIME_WAIT，不代表有服务在监听。不要启用 SO_REUSEPORT。
+            var reuse: Int32 = 1
+            guard Darwin.setsockopt(descriptor, SOL_SOCKET, SO_REUSEADDR, &reuse,
+                                    socklen_t(MemoryLayout<Int32>.size)) == 0 else {
+                let code = errno
+                Darwin.close(descriptor)
+                NSLog("AgentDock TCP 端口检查 setsockopt(SO_REUSEADDR) 失败，errno=%d", code)
+                return false
+            }
             let bound = Darwin.bind(descriptor, candidate.ai_addr, candidate.ai_addrlen) == 0
             Darwin.close(descriptor)
             guard bound else { return false }
