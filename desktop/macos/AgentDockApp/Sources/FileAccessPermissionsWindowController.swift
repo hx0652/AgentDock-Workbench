@@ -144,6 +144,8 @@ final class FileAccessPermissionsWindowController: NSWindowController {
         path.lineBreakMode = .byTruncatingMiddle
         path.maximumNumberOfLines = 1
         path.toolTip = check.url.path
+        path.setAccessibilityIdentifier("workbench.file-access.path")
+        title.toolTip = check.title
         for label in [title, path] {
             label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         }
@@ -166,9 +168,20 @@ final class FileAccessPermissionsWindowController: NSWindowController {
             PermissionUI.applyColor(to: status, granted: nil)
         }
 
-        let row = NSStackView(views: [text, NSView(), status])
-        row.orientation = .horizontal
-        row.alignment = .centerY
+        // 路径优先使用状态列左侧的全部宽度，避免弹性占位视图将其压缩为几个字符。
+        let row = NSView()
+        text.translatesAutoresizingMaskIntoConstraints = false
+        status.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(text)
+        row.addSubview(status)
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            text.topAnchor.constraint(equalTo: row.topAnchor),
+            text.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+            text.trailingAnchor.constraint(equalTo: status.leadingAnchor, constant: -12),
+            status.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            status.trailingAnchor.constraint(equalTo: row.trailingAnchor)
+        ])
         return row
     }
 

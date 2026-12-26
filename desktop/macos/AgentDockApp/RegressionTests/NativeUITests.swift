@@ -111,6 +111,11 @@ final class NativeUITests: XCTestCase {
                 window.setContentSize(NSSize(width: 610, height: 510))
                 content.layoutSubtreeIfNeeded()
                 let document = try XCTUnwrap(descendants(content).compactMap { $0 as? TopAlignedStackView }.first)
+                if name == "files" {
+                    let paths = descendants(document).filter { $0.accessibilityIdentifier() == "workbench.file-access.path" }
+                    XCTAssertGreaterThanOrEqual(paths.count, 3)
+                    for path in paths { XCTAssertGreaterThan(path.frame.width, 350) }
+                }
                 for item in document.arrangedSubviews {
                     XCTAssertLessThanOrEqual(item.frame.maxX, document.bounds.width - 24, name)
                 }
