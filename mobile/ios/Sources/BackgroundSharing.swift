@@ -7,6 +7,7 @@ final class BackgroundSharing: ObservableObject {
     @Published private(set) var status = "idle"
     @Published private(set) var notice = ""
     private(set) var window: SharingWindow?
+    private(set) var rejection: Error?
     private var task: BGTask?
     private var ticker: Task<Void, Never>?
     private var registered = false
@@ -48,6 +49,7 @@ final class BackgroundSharing: ObservableObject {
     func request(minutes: Int, writable: Bool, probe: @escaping () -> Void, cancelled: @escaping () -> Void) {
         guard #available(iOS 26.0, *), minutes > 0, !pending, !running,
               registered, let requestID else { return }
+        rejection = nil
         self.minutes = minutes
         self.probe = probe
         self.cancelled = cancelled
@@ -63,6 +65,7 @@ final class BackgroundSharing: ObservableObject {
         } catch {
             self.probe = nil
             self.cancelled = nil
+            rejection = error
             let detail = error as NSError
             status = "denied"
             notice = "未获后台执行时间，切到桌面可能离线。\(detail.localizedDescription)（\(detail.domain) \(detail.code)）"
@@ -126,6 +129,7 @@ final class BackgroundSharing: ObservableObject {
         }
         finish(success:false)
         status = "idle"
+        rejection = nil
         notice = ""
     }
 

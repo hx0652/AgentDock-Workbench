@@ -23,7 +23,7 @@ build)
     xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$arch-apple-ios16.0-simulator" \
         -sdk "$sdk" -module-name AgentDock -D AGENTDOCK_SIMULATOR_CHECK \
         -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements" \
-        Sources/*.swift Tests/SimulatorKeychain.swift Tests/RemoteEdits.swift -o "$app/AgentDock"
+        Sources/*.swift Tests/SimulatorKeychain.swift Tests/SimulatorBackground.swift Tests/RemoteEdits.swift -o "$app/AgentDock"
     codesign --force --sign - "$app"
     ;;
 boot)
@@ -76,6 +76,8 @@ launch)
     done
     grep -qx 'PASS' "$data/tmp/mcp-relaunch-pass"
     echo "PASS: MCP credentials survived process restart and were explicitly forgotten"
+    test -s "$data/tmp/scheduler-result"
+    echo "PASS: native scheduler response and stop handling, $(cat "$data/tmp/scheduler-result")"
     ;;
 *) echo "未知的模拟器测试步骤" >&2; exit 1 ;;
 esac

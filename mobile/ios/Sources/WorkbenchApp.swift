@@ -348,6 +348,9 @@ struct WorkbenchApp: App {
             #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
             .task {
                 do {
+                    if CommandLine.arguments.contains("--verify-relaunch") {
+                        try await SimulatorBackground.verify(phone.background)
+                    }
                     try await Task.detached(priority:.userInitiated) {
                         try RemoteEditChecks.run()
                         let receipt = CommandLine.arguments.contains("--verify-relaunch") ? "mcp-relaunch-pass" : "remote-edits-pass"
