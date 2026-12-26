@@ -61,6 +61,8 @@ final class Phone: ObservableObject {
     @Published var importing = false
     @Published var incoming: URL?
     @Published var fileMessage = ""
+    let background = BackgroundSharing()
+    @Published var sharingMinutes = 60
     private var retry: Task<Void,Never>?
     private var retryCount = 0
     private var wasBackgrounded = false
@@ -114,14 +116,20 @@ final class Phone: ObservableObject {
         guard !active else { return }
         do {
             let home = try SharedDocuments.local().root
-            if directory.standardizedFileURL.path == home.standardizedFileURL.path { useDocuments(); return }
+            if directory.isFileURL && directory.resolvingSymlinksInPath().path == home.resolvingSymlinksInPath().path {
+                useDocuments()
+                return
+            }
             let bookmark = try FolderGrant.bookmark(directory)
+            let selected = try FolderGrant.resolve(bookmark)
+            // 持久授权重新打开成功后才替换原位置，失败时保留上次的选择。
+            _ = try FolderGrant.open(selected:selected, unavailable:false, originals:nil)
             UserDefaults.standard.set(bookmark,forKey:FolderGrant.preference)
-            folder = directory
+            folder = selected
             unavailableFolder = false
             allowEdits = false
-            message = "已记住所选文件夹。"
-        } catch { message = error.localizedDescription }
+            message = "已选中「\(locationName)」。返回「此 iPhone」即可上线共享。"
+        } catch { message = "未更改共享位置 · " + error.localizedDescription }
     }
 
     func useDocuments() {
@@ -130,7 +138,7 @@ final class Phone: ObservableObject {
         folder = nil
         unavailableFolder = false
         allowEdits = false
-        message = ""
+        message = "已选中「我的 iPhone → AgentDock」。"
     }
 
     func importDocument(_ source: URL) {
@@ -152,8 +160,8 @@ final class Phone: ObservableObject {
     func enteredBackground() {
         code = ""
         wasBackgrounded = true
-        // 仅为已发起的握手或文件调用申请短暂收尾时间，不伪装音频、定位或持续处理任务。
-        guard active, let link = connection, (!online || link.hasPendingCalls), transferTime == .invalid else { return }
+        // 已获批时继续当前会话。普通模式仅为已发起的握手和操作申请收尾时间。
+        guard active, !background.running, let link = connection, (!online || link.hasPendingCalls), transferTime == .invalid else { return }
         transferTime = UIApplication.shared.beginBackgroundTask(withName:"AgentDock 文件操作") { [weak self] in
             Task { @MainActor in self?.endTransferTime() }
         }
@@ -190,6 +198,7 @@ final class Phone: ObservableObject {
     }
 
     func stop() {
+        background.stop()
         allowEdits = false
         retry?.cancel()
         retry = nil
@@ -213,6 +222,18 @@ final class Phone: ObservableObject {
         guard pairing != nil, !active, !unavailableFolder else { return }
         active = true
         connect()
+        beginMonitoring()
+    }
+
+    func beginMonitoring() {
+        guard active else { return }
+        background.request(minutes:sharingMinutes, writable:allowEdits, probe:{ [weak self] in
+            guard let self, self.active, self.online else { return }
+            self.connection?.checkLiveness { [weak self] in self?.background.confirmed() }
+        }, cancelled:{ [weak self] in
+            self?.stop()
+            self?.message = "后台任务已被取消或由系统提前结束，共享已停止。请重新上线。"
+        })
     }
 
     private func lostConnection(_ error: Error, key: UUID) {
@@ -253,13 +274,21 @@ final class Phone: ObservableObject {
             }
             rootID = currentRoot
             let selected = folder != nil
-            let bridge = try Connection(pairing: pairing, files: files, info: {
+            let bridge = try Connection(pairing: pairing, files: files, info: { [weak self] in
                 let device = UIDevice.current
                 var data: Object = ["device":device.model, "os":device.systemName,"os_version":device.systemVersion,
                                     "app_version":NodeProtocol.appVersion,
                                     "scope":selected ? "selected_folder" : "app_documents",
                                     "low_power_mode":ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "language":Locale.current.identifier,"time_zone":TimeZone.current.identifier]
+                if let self {
+                    data["in_background"] = self.wasBackgrounded
+                    data["background_status"] = self.background.status
+                    if let plan = self.background.window {
+                        data["background_remaining_seconds"] = plan.remaining(at:.now)
+                        data["background_probes_confirmed"] = plan.confirmed
+                    }
+                }
                 if device.batteryLevel >= 0 { data["battery_percent"] = Int((device.batteryLevel * 100).rounded()) }
                 do {
                     let disk = try FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory())
@@ -281,6 +310,9 @@ final class Phone: ObservableObject {
                         guard let self, self.generation == key else { return }
                         self.retryCount = 0
                         self.online = true
+                        if self.background.running {
+                            bridge.checkLiveness { [weak self] in self?.background.confirmed() }
+                        }
                         self.message = writable ? "允许电脑在当前目录新建和修改文件，停止共享即撤销。" : "共享已开启，电脑可以只读访问当前目录。"
                     }
                 } catch {
@@ -295,8 +327,15 @@ final class Phone: ObservableObject {
 }
 
 @main
+@MainActor
 struct WorkbenchApp: App {
-    @StateObject private var phone = Phone()
+    @StateObject private var phone: Phone
+
+    init() {
+        let model = Phone()
+        model.background.register()
+        _phone = StateObject(wrappedValue:model)
+    }
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
@@ -384,6 +423,7 @@ struct ShareView: View {
                          : "电脑可读取这里的普通文件。要直接编辑原件，请选「允许新建和修改」。")
                 }
                 Section {
+                    SharingControls(phone:phone, background:phone.background)
                     if phone.active { Button("停止共享",role:.destructive) { phone.stop() } }
                     else {
                         Button(phone.allowEdits ? "开启读写共享…" : "上线共享") {
@@ -398,7 +438,7 @@ struct ShareView: View {
                         }
                     }
                 } footer: {
-                    Text("后台保留共享设置。iOS 挂起应用时可能暂时离线，回到前台会检查连接。若应用被终止，请重新上线。")
+                    Text("普通共享可能在后台暂停，恢复时会核对原目录和连接。停止共享或退出进程后需重新上线。")
                 }
                 Section {
                     NavigationLink {

@@ -4,21 +4,31 @@ import Darwin
 /// 不持久化在线状态或编辑授权，只记住用户主动选过的目录。
 enum FolderGrant {
     static let preference = "AgentDock.iOS.SharedDirectory"
+
+    // 自己文稿中的子目录已有沙盒权限，系统未必会返回额外的安全作用域。
+    private static func localDirectory(_ url: URL) throws -> Bool {
+        guard url.isFileURL else { return false }
+        let home = try SharedDocuments.local().root.resolvingSymlinksInPath().pathComponents
+        let path = url.resolvingSymlinksInPath().pathComponents
+        return path.count >= home.count && path.starts(with:home)
+    }
     // 默认共享本机文稿，只有用户明确授权其他位置时才改用已保存的书签。
     // 原授权失效时保持关闭，避免将另一个目录意外暴露给设备。
     static func open(selected: URL?, unavailable: Bool, originals: OriginalStore?) throws -> NodeFiles {
         guard !unavailable else { throw DockError("文件夹授权已失效，请检查文件访问权限。") }
         if let selected {
-            return try NodeFiles(folder:selected, picked:true, writable:originals)
+            return try NodeFiles(folder:selected, picked:!localDirectory(selected), writable:originals)
         }
         return try NodeFiles(folder:SharedDocuments.local().root, picked:false, writable:originals)
     }
 
     static func bookmark(_ url: URL) throws -> Data {
-        guard url.isFileURL, url.startAccessingSecurityScopedResource() else {
+        guard url.isFileURL else { throw DockError("请选择「文件」中的目录。") }
+        let scoped = try !localDirectory(url)
+        guard !scoped || url.startAccessingSecurityScopedResource() else {
             throw DockError("无法访问该文件夹。请进入具体文件夹后点「打开」。")
         }
-        defer { url.stopAccessingSecurityScopedResource() }
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let keys = try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
         guard keys.isDirectory == true && keys.isSymbolicLink != true else { throw DockError("请选择普通文件夹。") }
         return try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)

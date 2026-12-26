@@ -11,6 +11,22 @@ enum RemoteEditChecks {
         throw DockError("意外允许了被禁止的写入")
     }
 
+    static func verifyMonitoring() throws {
+        let start = ContinuousClock.now
+        var plan = SharingWindow(minutes:2,now:start)
+        try require(plan.total == 12 && plan.remaining(at:start) == 120,"invalid probe window")
+        try require(!plan.confirm(at:start.advanced(by:.seconds(-1))),"early reply")
+        try require(plan.confirm(at:start),"initial reply")
+        try require(!plan.confirm(at:start.advanced(by:.seconds(9))),"duplicate reply")
+        let returned = start.advanced(by:.seconds(75))
+        try require(plan.remaining(at:returned) == 45 && plan.confirm(at:returned),"resume after 75 seconds")
+        try require(plan.confirmed == 2 && plan.lastReply == returned,"credited suspended interval")
+        try require(!plan.confirm(at:plan.end) && plan.remaining(at:plan.end) == 0,"late reply")
+        try require(plan.remaining(at:plan.end.advanced(by:.seconds(40))) == 0,"expired session")
+        try require(SharingWindow(minutes:120,now:start).total == 720,"maximum window")
+        print("PASS: timed connection monitoring, duplicates, suspension and deadline")
+    }
+
     static func verifyDocumentAccess(base:URL) throws {
         let fm = FileManager.default
         let folder = base.appendingPathComponent("documents",isDirectory:true)
@@ -45,6 +61,18 @@ enum RemoteEditChecks {
         let editable = try FolderGrant.open(selected:nil,unavailable:false,originals:backup)
         let readOnly = try FolderGrant.open(selected:nil,unavailable:false,originals:nil)
         let docs = try SharedDocuments.local()
+        // 系统选择器返回文稿子目录后，重开书签且只将这一层作为根目录。
+        let chosen = docs.root.appendingPathComponent("chosen-" + UUID().uuidString, isDirectory:true)
+        let child = chosen.appendingPathComponent("child", isDirectory:true)
+        try FileManager.default.createDirectory(at:child,withIntermediateDirectories:true)
+        let saved = try FolderGrant.bookmark(chosen)
+        let selected = try FolderGrant.open(selected:FolderGrant.resolve(saved),unavailable:false,originals:nil)
+        let identity = try ShareRoot(files:selected)
+        let expected = try ShareRoot(files:NodeFiles(folder:chosen,picked:false))
+        let sub = try ShareRoot(files:NodeFiles(folder:child,picked:false))
+        try require(identity == expected && identity != sub && !selected.canWrite,"incorrect picked directory")
+        try require(try ShareRoot(files:readOnly) != identity,"unexpectedly authorized parent")
+        print("PASS: selected folder bookmark restored without granting parent or choosing child")
         let name = "direct-" + UUID().uuidString + ".txt"
         let target = docs.root.appendingPathComponent(name)
         func call(_ scope:NodeFiles,_ tool:String,_ args:Object) throws -> Object {
@@ -70,6 +98,7 @@ enum RemoteEditChecks {
     static func run() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        try verifyMonitoring()
         try verifyDocumentAccess(base:base)
         try verifyDirectSharing(base:base)
         let shared = base.appendingPathComponent("shared", isDirectory:true)

@@ -17,10 +17,17 @@ struct FileAccessView: View {
             }
 
             Section {
+                if !phone.active {
+                    Label("进入想共享的文件夹", systemImage:"1.circle")
+                    Label("点右上角「打开」，选中的就是当前这一层", systemImage:"2.circle")
+                    Text("例如要共享「下载」，进入「下载」就点「打开」。不用再点里面的文件夹。若进深了一层，先点左上角返回。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 if phone.folder != nil || phone.unavailableFolder {
                     Button("使用 AgentDock 文稿并忘记其他位置") { phone.useDocuments() }
                 }
                 Button {
+                    phone.message = ""
                     choosing = true
                 } label: {
                     Label("授权其他文件夹",systemImage:"folder.badge.plus")
@@ -32,7 +39,7 @@ struct FileAccessView: View {
                 if phone.active {
                     Text("如需更改位置，请先停止当前共享。")
                 } else {
-                    Text("默认位置是「我的 iPhone → AgentDock」。只有访问其他位置时，才需进入文件夹并点「打开」。授权会保存在本机，失效时需要重新确认。")
+                    Text("返回本页后，请核对上方的「当前共享位置」。灰色位置无法在这里授权。系统只会记住选中的目录及其子目录。")
                 }
             }.disabled(phone.active)
             Section {

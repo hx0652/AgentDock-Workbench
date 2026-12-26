@@ -40,9 +40,11 @@ struct Wire {
                 try await running.value
                 throw DockError("node not ready")
             }
-            link.checkLiveness()
+            var responses = 0
+            link.checkLiveness { responses += 1 }
+            link.checkLiveness { responses += 100 }
             for _ in 0..<80 where link.isVerifying { try await Task.sleep(for:.milliseconds(50)) }
-            guard !link.isVerifying && files.canWrite == writable else { throw DockError("resume ping failed") }
+            guard responses == 1 && !link.isVerifying && files.canWrite == writable else { throw DockError("resume ping failed") }
             print("PASS live WebSocket resume probe")
             let nodes = try await client.nodes()
             guard let node = nodes.first(where:{ $0.id == pairing.nodeID }), node.online, node.os == "ios",
@@ -70,6 +72,26 @@ struct Wire {
                 guard created["verified"] as? Bool == true, list["total"] as? Int == 1,
                       let rev = first["source_revision"] as? String, first["content"] as? String == start
                     else { throw DockError("create verification failed") }
+                // 使用实际服务端和当前已授权的连接，跨越旧版实测的离线时段。
+                // 验证网络协议与回包，iOS 是否批准后台运行只能在设备上另外确认。
+                let clock = ContinuousClock()
+                let began = clock.now
+                var checks = SharingWindow(minutes:2,now:began)
+                for second in stride(from:0,through:70,by:10) {
+                    try await clock.sleep(until:began.advanced(by:.seconds(second)))
+                    link.checkLiveness { checks.confirm(at:clock.now) }
+                    for _ in 0..<80 where link.isVerifying { try await Task.sleep(for:.milliseconds(50)) }
+                    guard !link.isVerifying, checks.confirmed == Int64(second/10+1) else {
+                        throw DockError("unconfirmed connection check at \(second)")
+                    }
+                    let latest = try await invoke("ios_device_info")
+                    guard latest["read_only"] as? Bool == false else { throw DockError("lost write grant") }
+                }
+                try await clock.sleep(until:began.advanced(by:.seconds(75)))
+                let retained = try await invoke("ios_read_file",["path":file])
+                guard retained["content"] as? String == start, retained["source_revision"] as? String == rev
+                    else { throw DockError("unexpected state after 75 seconds") }
+                print("PASS 75s live Nexus session, eight confirmed pongs, retained access and revision")
                 let patch: Object = ["path":file,"source_revision":rev,"old_text":"auto","new_text":"direct"]
                 let patched = try await invoke("ios_apply_patch",patch)
                 let expected = "mode=direct\r\n备注=保持\r\n"

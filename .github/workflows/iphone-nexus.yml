@@ -42,7 +42,7 @@ jobs:
           (pathlib.Path(os.environ["RUNNER_TEMP"]) / "Loopback.swift").write_text(local)
           PY
           xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
-              Sources/{NodeFiles,Originals,FileEdits,Connection,Desktop,CodexChannel}.swift \
+              Sources/{NodeFiles,Originals,FileEdits,Connection,Desktop,CodexChannel,SharingWindow}.swift \
               "$RUNNER_TEMP/Loopback.swift" ../../tests/iphone-nexus/Wire.swift -o "$RUNNER_TEMP/wire"
       - name: Pair, edit and revoke over NexusDock 0.9.1
         shell: bash
@@ -50,4 +50,4 @@ jobs:
           set -euo pipefail
           cp tests/iphone-nexus/wire_test.go.in nexus-src/internal/httpx/iphone_wire_test.go
           cd nexus-src
-          WIRE_CHECK="$RUNNER_TEMP/wire" go test -count=1 -run '^TestPhoneWire$' -v -timeout 90s ./internal/httpx
+          WIRE_CHECK="$RUNNER_TEMP/wire" go test -count=1 -run '^TestPhoneWire$' -v -timeout 180s ./internal/httpx

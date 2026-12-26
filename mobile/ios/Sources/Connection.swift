@@ -18,9 +18,9 @@ final class Connection {
     var isVerifying: Bool { pingTimeout != nil }
 
     // 应用从系统挂起中回来时，WebSocket 对象可能还在，但服务器已回收连接。
-    func checkLiveness() {
-        guard !stopped else { return }
-        pingTimeout?.cancel()
+    func checkLiveness(confirmed: @escaping () -> Void = {}) {
+        // 前台恢复和后台检查可能同时到达，不能重置已有的 8 秒超时。
+        guard !stopped, !isVerifying else { return }
         let id = UUID()
         pingID = id
         pingTimeout = Task { [weak self] in
@@ -37,7 +37,10 @@ final class Connection {
                 if let error {
                     self.failure = error
                     self.stop()
-                } else { self.lastResponse = .now }
+                } else {
+                    self.lastResponse = .now
+                    confirmed()
+                }
             }
         }
     }
