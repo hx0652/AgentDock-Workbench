@@ -4,9 +4,19 @@ import Darwin
 /// 不持久化在线状态或编辑授权，只记住用户主动选过的目录。
 enum FolderGrant {
     static let preference = "AgentDock.iOS.SharedDirectory"
+    // 默认共享本机文稿，只有用户明确授权其他位置时才改用已保存的书签。
+    // 原授权失效时保持关闭，避免将另一个目录意外暴露给设备。
+    static func open(selected: URL?, unavailable: Bool, originals: OriginalStore?) throws -> NodeFiles {
+        guard !unavailable else { throw DockError("文件夹授权已失效，请检查文件访问权限。") }
+        if let selected {
+            return try NodeFiles(folder:selected, picked:true, writable:originals)
+        }
+        return try NodeFiles(folder:SharedDocuments.local().root, picked:false, writable:originals)
+    }
+
     static func bookmark(_ url: URL) throws -> Data {
         guard url.isFileURL, url.startAccessingSecurityScopedResource() else {
-            throw DockError("无法访问该文件夹。请进入具体文件夹后点「打开」，也可直接导入单个文件。")
+            throw DockError("无法访问该文件夹。请进入具体文件夹后点「打开」。")
         }
         defer { url.stopAccessingSecurityScopedResource() }
         let keys = try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])

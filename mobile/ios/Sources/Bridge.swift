@@ -4,7 +4,7 @@ import CoreFoundation
 struct NodeProtocol {
     static let version = "2"
     static let appVersion = "1.1.9"
-    static let build = "3"
+    static let build = "4"
 
     static func tool(_ name: String, _ description: String, _ properties: Object, _ required: [String], writes: Bool = false) -> Object {
         ["name": name, "description": description,

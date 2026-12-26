@@ -1,6 +1,5 @@
 import SwiftUI
 import Security
-import UniformTypeIdentifiers
 import UIKit
 
 // 配对令牌只保存在本机解锁可读的钥匙串中，不放入共享目录或用户偏好。
@@ -45,7 +44,11 @@ final class Phone: ObservableObject {
     @Published var address = ""
     @Published var name = "iPhone"
     @Published var code = ""
-    @Published var folder: URL?
+    @Published private(set) var folder: URL?
+    var locationName: String {
+        if unavailableFolder { return "上次的授权不可用" }
+        return folder?.lastPathComponent ?? "我的 iPhone → AgentDock"
+    }
     @Published private(set) var keychainReady = false
     @Published var pending = false
     @Published var allowEdits = false
@@ -81,7 +84,7 @@ final class Phone: ObservableObject {
             do { folder = try FolderGrant.resolve(data) }
             catch {
                 unavailableFolder = true
-                message = "未恢复上次的共享目录，请重新授权或使用本机文稿。\n" + error.localizedDescription
+                message = "请在「文件访问权限」中重新授权或改用本机文稿。\n" + error.localizedDescription
             }
         }
     }
@@ -96,7 +99,7 @@ final class Phone: ObservableObject {
             try DeviceKey.store(saved)
             pairing = saved
             address = saved.origin
-            message = "已配对。可直接共享 AgentDock 文稿，无需选择文件夹。"
+            message = "已配对，选择权限后即可上线。"
         } catch { message = error.localizedDescription }
     }
     func forget() {
@@ -241,12 +244,9 @@ final class Phone: ObservableObject {
         let key = UUID()
         generation = key
         do {
-            let dir: URL
-            if let folder { dir = folder }
-            else { dir = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true) }
             let writable = allowEdits
             let originals = writable ? try OriginalStore.local() : nil
-            let files = try NodeFiles(folder: dir, picked: folder != nil, writable: originals)
+            let files = try FolderGrant.open(selected:folder, unavailable:unavailableFolder, originals:originals)
             let currentRoot = try ShareRoot(files:files)
             if let rootID, rootID != currentRoot {
                 throw DockError("原共享目录已更换，请检查后手动上线。")
@@ -327,7 +327,7 @@ struct WorkbenchApp: App {
                 phone.incoming = url
             }
             .alert("导入到 AgentDock 文稿？", isPresented:Binding(get:{phone.incoming != nil},set:{ if !$0 { phone.incoming = nil } }),presenting:phone.incoming) { source in
-                Button("导入副本") { phone.importDocument(source) }
+                Button("导入文件") { phone.importDocument(source) }
                 Button("取消",role:.cancel) { }
             } message: { source in
                 Text(source.lastPathComponent + "\n文稿共享开启时，已授权的电脑可以访问此副本。")
@@ -338,8 +338,6 @@ struct WorkbenchApp: App {
 
 struct ShareView: View {
     @ObservedObject var phone: Phone
-    @State private var choosing = false
-    @State private var pickingFile = false
     @State private var forgetting = false
     @State private var granting = false
     var body: some View {
@@ -371,38 +369,19 @@ struct ShareView: View {
                     }.disabled(phone.pending || !phone.keychainReady)
                 }
                 Section {
-                    Label(phone.unavailableFolder ? "上次的文件夹不可用" : (phone.folder?.lastPathComponent ?? "我的 iPhone → AgentDock"),systemImage:"folder")
-                    if phone.folder == nil && !phone.unavailableFolder {
-                        Button {
-                            pickingFile = true
-                        } label: {
-                            Label("导入文件或小火箭配置",systemImage:"square.and.arrow.down")
-                        }.disabled(phone.importing)
-                        .fileImporter(isPresented:$pickingFile, allowedContentTypes:[.data]) { result in
-                            do { phone.importDocument(try result.get()) }
-                            catch { phone.fileMessage = error.localizedDescription }
-                        }
-                        NavigationLink {
-                            DocumentList()
-                        } label: { Label("查看与分享文稿",systemImage:"doc.on.doc") }
-                    } else {
-                        Button("使用 AgentDock 文稿，不再记住其他目录") { phone.useDocuments() }.disabled(phone.active)
+                    HStack {
+                        Label("共享位置",systemImage:"folder")
+                        Spacer()
+                        Text(phone.locationName).foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     }
-                    if phone.importing { ProgressView("正在导入…") }
-                    if !phone.fileMessage.isEmpty { Text(phone.fileMessage).font(.footnote).textSelection(.enabled) }
-                    Button("可选 · 选择并记住其他文件夹") { choosing = true }.disabled(phone.active)
-                } header: { Text("共享文件") } footer: {
-                    Text("默认直接共享 AgentDock 文稿。导入 .conf 后电脑可修改副本，再从「查看与分享文稿」导出。若要共享其他目录，进入文件夹后点右上角「打开」。")
-                }
-                Section {
                     Picker("共享权限", selection:$phone.allowEdits) {
                         Text("只读").tag(false)
                         Text("允许新建和修改").tag(true)
                     }.pickerStyle(.segmented).disabled(phone.active)
-                } header: { Text("本次权限") } footer: {
+                } header: { Text("文件共享") } footer: {
                     Text(phone.allowEdits
-                         ? "允许已授权的 Nexus 客户端写入此目录，覆盖前保留最近一份原件。切到后台仍保留写入授权，点「停止共享」撤销。"
-                         : "已授权的 Nexus 客户端可查看设备概况和共享目录内的普通文件。隐藏项和链接不共享。")
+                         ? "电脑可直接新建和修改这里的文件，覆盖前保留最近一份原件。切到后台仍保留写入授权。"
+                         : "电脑可读取这里的普通文件。要直接编辑原件，请选「允许新建和修改」。")
                 }
                 Section {
                     if phone.active { Button("停止共享",role:.destructive) { phone.stop() } }
@@ -415,16 +394,28 @@ struct ShareView: View {
                             Button("允许并上线共享",role:.destructive) { phone.start() }
                             Button("取消",role:.cancel) { phone.allowEdits = false }
                         } message: {
-                            Text("已授权的 Nexus 客户端能读取、新建和覆盖「" + (phone.folder?.lastPathComponent ?? "本应用的文稿") + "」及子目录内的普通文件。切到后台后授权仍然有效，不会逐次询问。")
+                            Text("已授权的 Nexus 客户端能读取、新建和覆盖「" + (phone.locationName) + "」及子目录内的普通文件。切到后台后授权仍然有效，不会逐次询问。")
                         }
                     }
+                } footer: {
+                    Text("后台保留共享设置。iOS 挂起应用时可能暂时离线，回到前台会检查连接。若应用被终止，请重新上线。")
+                }
+                Section {
+                    NavigationLink {
+                        FileAccessView(phone:phone)
+                    } label: {
+                        Label("文件访问权限", systemImage:"folder.badge.gearshape")
+                    }
+                    NavigationLink {
+                        DocumentList(phone:phone)
+                    } label: { Label("我的文稿",systemImage:"doc.on.doc") }
                     NavigationLink {
                         OriginalsView()
                     } label: {
-                        Label("查看与导出修改前的原件", systemImage:"clock.arrow.circlepath")
+                        Label("修改前的原件", systemImage:"clock.arrow.circlepath")
                     }.disabled(phone.active)
-                } footer: {
-                    Text("后台保留共享设置。iOS 挂起应用时可能暂时离线，回到前台会检查连接。若应用被终止，请重新上线。")
+                    if phone.importing { ProgressView("正在导入…") }
+                    if !phone.fileMessage.isEmpty { Text(phone.fileMessage).font(.footnote).textSelection(.enabled) }
                 }
                 if !phone.history.isEmpty {
                     Section("最近访问 · 仅本次运行") {
@@ -433,9 +424,6 @@ struct ShareView: View {
                 }
             }
             .navigationTitle("AgentDock")
-            .fileImporter(isPresented:$choosing, allowedContentTypes:[.folder]) { result in
-                do { phone.choose(try result.get()) } catch { phone.message = error.localizedDescription }
-            }
             .confirmationDialog("移除本机保存的配对凭据？服务器上的节点需要另行撤销。",isPresented:$forgetting,titleVisibility:.visible) {
                 Button("解除本机配对",role:.destructive) { phone.forget() }
             }

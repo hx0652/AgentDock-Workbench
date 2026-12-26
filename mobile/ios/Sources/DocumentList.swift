@@ -1,6 +1,9 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DocumentList: View {
+    @ObservedObject var phone: Phone
+    @State private var pickingFile = false
     @State private var files: [URL] = []
     @State private var loading = true
     @State private var message = ""
@@ -8,9 +11,19 @@ struct DocumentList: View {
     var body: some View {
         List {
             Section {
+                Button {
+                    pickingFile = true
+                } label: { Label("导入文件",systemImage:"square.and.arrow.down") }
+                    .disabled(phone.importing)
+                if phone.importing { ProgressView("正在导入…") }
+                if !phone.fileMessage.isEmpty { Text(phone.fileMessage).font(.footnote).textSelection(.enabled) }
+            } footer: {
+                Text("导入会另存一份副本，不会修改来源文件。已有文稿和已授权目录里的原件都可以直接共享。")
+            }
+            Section {
                 if loading { ProgressView("正在读取文稿…") }
                 else if !message.isEmpty { Text(message).foregroundStyle(.red) }
-                else if files.isEmpty { Text("还没有文件。可直接导入配置，或让电脑在共享目录中新建。") }
+                else if files.isEmpty { Text("暂无文稿。共享此位置并允许写入后，可直接让电脑新建文件。") }
                 ForEach(files,id:\.self) { url in
                     ShareLink(item:url) {
                         HStack {
@@ -22,11 +35,17 @@ struct DocumentList: View {
                     }
                 }
             } header: { Text("我的 iPhone → AgentDock") } footer: {
-                Text("点文件名即可分享或存储到「文件」。列表只显示顶层普通文件。修改的是导入副本，其他应用的当前配置不会自动切换。下拉刷新可查看电脑新建的文件。")
+                Text("轻点文件即可分享或存储到「文件」。这里只显示文稿顶层的普通文件，下拉可刷新。")
             }
         }
-        .navigationTitle("查看与分享文稿")
-        .task { await reload() }
+        .navigationTitle("我的文稿")
+        .fileImporter(isPresented:$pickingFile, allowedContentTypes:[.data]) { result in
+            do { phone.importDocument(try result.get()) }
+            catch { phone.fileMessage = error.localizedDescription }
+        }
+        .task(id:phone.importing) {
+            if !phone.importing { await reload() }
+        }
         .refreshable { await reload() }
     }
 

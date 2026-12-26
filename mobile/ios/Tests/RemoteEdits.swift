@@ -38,10 +38,40 @@ enum RemoteEditChecks {
         print("PASS .conf import/export, collision refusal, scoped folder identity and reconnect policy")
     }
 
+    // 不打开系统选择器，不执行导入。在同一授权位置先由远端创建，再修改已有原件。
+    static func verifyDirectSharing(base: URL) throws {
+        let backup = OriginalStore(directory:base.appendingPathComponent("direct-backups",isDirectory:true))
+        try denied { _ = try FolderGrant.open(selected:nil,unavailable:true,originals:backup) }
+        let editable = try FolderGrant.open(selected:nil,unavailable:false,originals:backup)
+        let readOnly = try FolderGrant.open(selected:nil,unavailable:false,originals:nil)
+        let docs = try SharedDocuments.local()
+        let name = "direct-" + UUID().uuidString + ".txt"
+        let target = docs.root.appendingPathComponent(name)
+        func call(_ scope:NodeFiles,_ tool:String,_ args:Object) throws -> Object {
+            let payload:Object = ["operation":"tool.call","arguments":["tool":tool,"arguments":args] as Object]
+            return try NodeProtocol.run(payload,files:scope,info:[:])
+        }
+        let create:Object = ["path":name,"mode":"create","content":"one\r\n"]
+        try denied { _ = try call(readOnly,"ios_write_file",create) }
+        _ = try call(editable,"ios_write_file",create)
+        try require(try Data(contentsOf:target) == Data("one\r\n".utf8),"direct create in Documents")
+        let read = try call(readOnly,"ios_read_file",["path":name])
+        guard let revision = read["source_revision"] as? String else { throw DockError("no shared revision") }
+        let patch:Object = ["path":name,"source_revision":revision,"old_text":"one","new_text":"two"]
+        try denied { _ = try call(readOnly,"ios_apply_patch",patch) }
+        _ = try call(editable,"ios_apply_patch",patch)
+        try require(try Data(contentsOf:target) == Data("two\r\n".utf8),"direct edit of original")
+        let records = try backup.entries()
+        try require(records.count == 1,"direct edit backup count")
+        try require(try Data(contentsOf:records[0].url) == Data("one\r\n".utf8),"original backup mismatch")
+        print("PASS direct Documents access without picking or importing, read-only denial and in-place patch")
+    }
+
     static func run() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
         try verifyDocumentAccess(base:base)
+        try verifyDirectSharing(base:base)
         let shared = base.appendingPathComponent("shared", isDirectory:true)
         let storage = OriginalStore(directory:base.appendingPathComponent("private",isDirectory:true))
         let group = shared.appendingPathComponent("配置", isDirectory:true)
