@@ -12,12 +12,17 @@ on:
       - 'scripts/ci/parallel-macos/**'
       - '.github/workflows/macos-frontend-regression.yml'
   workflow_dispatch:
+    inputs:
+      macos_26_sha:
+        description: '在 macOS 26 上复验指定的完整提交 SHA。留空时按现有 macOS 15 流程验证。'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: macos-frontend-${{ github.event.pull_request.head.ref || github.ref_name }}
+  group: macos-frontend-${{ github.event.pull_request.head.ref || github.ref_name }}${{ inputs.macos_26_sha && '-macos26' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -29,14 +34,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: ${{ inputs.macos_26_sha && 'macos-26' || 'macos-15' }}
             arch: arm64
-          - runner: macos-15-intel
+          - runner: ${{ inputs.macos_26_sha && 'macos-26-intel' || 'macos-15-intel' }}
             arch: x86_64
     steps:
+      - name: Verify requested release commit format
+        if: inputs.macos_26_sha != ''
+        env:
+          REQUESTED_SHA: ${{ inputs.macos_26_sha }}
+        run: '[[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]'
       - uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: ${{ inputs.macos_26_sha || github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
@@ -47,7 +57,7 @@ jobs:
           python-version: '3.12'
       - name: Verify exact source and architecture
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED_SHA: ${{ inputs.macos_26_sha || github.event.pull_request.head.sha || github.sha }}
           EXPECTED_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
