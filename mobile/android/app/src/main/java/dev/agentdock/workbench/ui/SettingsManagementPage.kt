@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.agentdock.workbench.data.WorkbenchCommands
@@ -128,6 +129,18 @@ fun SettingsManagementPage(state: WorkbenchUiState, model: WorkbenchViewModel, m
 
         ResourceSection("关于 AgentDock") {
             Text("AgentDock ${dev.agentdock.workbench.BuildConfig.PRODUCT_VERSION}")
+            val opener = LocalUriHandler.current
+            val releases = "https://github.com/hx0652/AgentDock-Workbench/releases/latest"
+            var linkFailure by remember { mutableStateOf<String?>(null) }
+            TextButton(onClick = {
+                linkFailure = null
+                try {
+                    opener.openUri(releases)
+                } catch (error: IllegalArgumentException) {
+                    linkFailure = "系统无法打开下载页，请在浏览器中访问 $releases。\n${error.localizedMessage}"
+                }
+            }) { Text("查看最新版本与 APK 下载") }
+            linkFailure?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             TechnicalDetails("构建信息") { Text(state.buildIdentity) }
         }
         ResourceReceipt(resources.actionResult)

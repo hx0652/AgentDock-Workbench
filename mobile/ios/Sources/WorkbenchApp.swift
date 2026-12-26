@@ -507,6 +507,13 @@ struct ShareView: View {
                     if phone.importing { ProgressView("正在导入…") }
                     if !phone.fileMessage.isEmpty { Text(phone.fileMessage).font(.footnote).textSelection(.enabled) }
                 }
+                Section {
+                    Link(destination:URL(string:"https://github.com/hx0652/AgentDock-Workbench/releases/latest")!) {
+                        Label("查看最新版本与 IPA 下载",systemImage:"arrow.up.right.square")
+                    }
+                } footer: {
+                    Text("当前版本 \(NodeProtocol.appVersion) · Build \(NodeProtocol.build)。下载后请自行签名安装。")
+                }
                 if !phone.history.isEmpty {
                     Section("最近访问 · 仅本次运行") {
                         ForEach(Array(phone.history.enumerated()),id:\.offset) { _, row in Text(row).font(.caption.monospaced()) }
