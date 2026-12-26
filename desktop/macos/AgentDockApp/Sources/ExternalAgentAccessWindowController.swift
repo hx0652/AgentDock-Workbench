@@ -112,7 +112,8 @@ final class ExternalAgentAccessWindowController: NSWindowController, NSWindowDel
         ])
         form.rowSpacing = 10
         form.columnSpacing = 14
-        form.column(at: 0).xPlacement = .trailing
+        form.column(at: 0).width = 124
+        form.column(at: 0).xPlacement = .leading
         form.column(at: 1).xPlacement = .fill
 
         let configurationLabel = NSTextField(labelWithString: L10n.text("Configuration"))

@@ -2,7 +2,7 @@ import AppKit
 import UniformTypeIdentifiers
 
 @MainActor
-final class WorkbenchDetailViewController: NSViewController {
+final class WorkbenchDetailViewController: NSViewController, NSTabViewDelegate {
     var onChildCalls: ((String) -> Void)?
     var onStopCall: (() -> Void)?
     var onApprovalDecision: ((Bool) -> Void)?
@@ -26,6 +26,7 @@ final class WorkbenchDetailViewController: NSViewController {
     private let exportButton = NSButton()
     private let conversationMenu = NSPopUpButton()
     private let tabs = NSTabView()
+    private let tabPicker = NSSegmentedControl()
 
     private let requestText: NSTextView
     private let outputText: NSTextView
@@ -99,15 +100,34 @@ final class WorkbenchDetailViewController: NSViewController {
         tabs.addTabViewItem(tab(label: L10n.text("Permissions"), view: permissionView()))
         tabs.addTabViewItem(tab(label: L10n.text("User supplement"), view: insertionView()))
         tabs.addTabViewItem(tab(label: L10n.text("Technical"), view: textTab(technicalText, identifier: "workbench.detail.technical")))
-        tabs.tabViewType = .topTabsBezelBorder
-        tabs.controlSize = .small
-        tabs.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        tabs.allowsTruncatedLabels = true
+        tabs.tabViewType = .noTabsNoBorder
+        tabs.delegate = self
         tabs.setAccessibilityIdentifier("workbench.detail.tabs")
+        // 标签独占一行，避免不同系统版本的页签边框侵入内容区。
+        let labels = [L10n.text("Calls"), L10n.text("Task"), L10n.text("Permissions"),
+                      L10n.text("Supplement"), L10n.text("Technical")]
+        tabPicker.segmentCount = tabs.numberOfTabViewItems
+        tabPicker.trackingMode = .selectOne
+        tabPicker.segmentDistribution = .fillProportionally
+        tabPicker.segmentStyle = .texturedRounded
+        tabPicker.controlSize = .small
+        tabPicker.font = .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .medium)
+        for (index, item) in tabs.tabViewItems.enumerated() {
+            tabPicker.setLabel(labels[index], forSegment: index)
+            tabPicker.setToolTip(item.label, forSegment: index)
+        }
+        tabPicker.selectedSegment = 0
+        tabPicker.target = self
+        tabPicker.action = #selector(switchTab)
+        tabPicker.setAccessibilityLabel(L10n.text("Details"))
+        tabPicker.setAccessibilityIdentifier("workbench.detail.picker")
+        tabPicker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        tabPicker.setContentHuggingPriority(.required, for: .vertical)
 
         let stack = WorkbenchUI.stack(.vertical, spacing: 10)
         stack.alignment = .leading
         stack.addArrangedSubview(header)
+        WorkbenchUI.fillWidth(tabPicker, in: stack)
         stack.addArrangedSubview(tabs)
         root.addSubview(stack)
         stack.pinEdges(to: root, insets: NSEdgeInsets(top: 16, left: 14, bottom: 12, right: 14))
@@ -117,6 +137,17 @@ final class WorkbenchDetailViewController: NSViewController {
         tabs.setContentHuggingPriority(.defaultLow, for: .vertical)
         tabs.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
         view = root
+    }
+
+    @objc private func switchTab() {
+        let index = tabPicker.selectedSegment
+        guard tabs.tabViewItems.indices.contains(index) else { return }
+        tabs.selectTabViewItem(at: index)
+    }
+
+    func tabView(_ tabView: NSTabView, didSelect tabViewItem: NSTabViewItem?) {
+        guard let tabViewItem else { return }
+        tabPicker.selectedSegment = tabView.indexOfTabViewItem(tabViewItem)
     }
 
     private var permissionDraft: String?

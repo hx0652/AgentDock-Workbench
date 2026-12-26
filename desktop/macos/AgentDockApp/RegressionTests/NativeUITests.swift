@@ -62,6 +62,11 @@ final class NativeUITests: XCTestCase {
         let row = try XCTUnwrap(timeline.rowView(atRow: 0, makeIfNecessary: true))
         XCTAssertTrue(String(describing: type(of: row)).contains("WorkbenchTimelineRow"))
         XCTAssertEqual(tabs.numberOfTabViewItems, 5)
+        let picker = try XCTUnwrap(all.first { $0.accessibilityIdentifier() == "workbench.detail.picker" } as? NSSegmentedControl)
+        XCTAssertEqual(picker.segmentCount, tabs.numberOfTabViewItems)
+        picker.selectedSegment = 3
+        NSApp.sendAction(try XCTUnwrap(picker.action), to: picker.target, from: picker)
+        XCTAssertTrue(tabs.selectedTabViewItem === tabs.tabViewItem(at: 3))
         for size in [NSSize(width: 1080, height: 665), NSSize(width: 1390, height: 880)] {
             original.setContentSize(size)
             original.contentView?.layoutSubtreeIfNeeded()
@@ -69,6 +74,8 @@ final class NativeUITests: XCTestCase {
             XCTAssertGreaterThan(tabs.bounds.height, 370)
             for index in 0..<tabs.numberOfTabViewItems {
                 tabs.selectTabViewItem(at: index)
+                XCTAssertEqual(picker.selectedSegment, index)
+                XCTAssertFalse(try XCTUnwrap(picker.label(forSegment: index)).isEmpty)
                 original.contentView?.layoutSubtreeIfNeeded()
                 let pane = try XCTUnwrap(tabs.selectedTabViewItem?.view)
                 XCTAssertGreaterThan(pane.bounds.width, 260)
@@ -97,6 +104,7 @@ final class NativeUITests: XCTestCase {
         for (name, controller) in controllers {
             let window = try XCTUnwrap(controller.window)
             controller.showWindow(nil)
+            if let files = controller as? FileAccessPermissionsWindowController { files.present() }
             try capture(window, name: "window-\(name).png")
             let content = try XCTUnwrap(window.contentView)
             if name == "system" || name == "files" {

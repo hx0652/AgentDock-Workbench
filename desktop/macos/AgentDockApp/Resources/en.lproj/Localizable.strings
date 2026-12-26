@@ -436,6 +436,10 @@
 "Reading effective permissions…" = "Reading effective permissions…";
 "Permission settings" = "Permission settings";
 "Permission scope" = "Permission scope";
+"Calls" = "Calls";
+"Supplement" = "Supplement";
+"Approval policy" = "Approval policy";
+"Approval reviewer" = "Approval reviewer";
 "Execution mode" = "Execution mode";
 "Filesystem" = "Filesystem";
 "Network" = "Network";

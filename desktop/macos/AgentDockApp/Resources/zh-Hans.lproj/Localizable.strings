@@ -436,6 +436,10 @@
 "Reading effective permissions…" = "正在读取有效权限…";
 "Permission settings" = "权限设置";
 "Permission scope" = "权限生效范围";
+"Calls" = "调用与输出";
+"Supplement" = "用户补充";
+"Approval policy" = "审批策略";
+"Approval reviewer" = "审批人";
 "Execution mode" = "执行模式";
 "Filesystem" = "文件系统";
 "Network" = "网络";

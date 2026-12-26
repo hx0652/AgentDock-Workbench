@@ -166,7 +166,7 @@ final class FileAccessPermissionsWindowController: NSWindowController {
             PermissionUI.applyColor(to: status, granted: nil)
         }
 
-        let row = NSStackView(views: [text, status])
+        let row = NSStackView(views: [text, NSView(), status])
         row.orientation = .horizontal
         row.alignment = .centerY
         return row

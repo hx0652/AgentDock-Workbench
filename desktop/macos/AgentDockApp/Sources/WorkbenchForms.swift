@@ -91,8 +91,8 @@ final class WorkbenchPermissionEditor: NSWindowController, NSWindowDelegate {
         WorkbenchUI.fillWidth(row(L10n.text("Filesystem"), filesystem), in: body)
         WorkbenchUI.fillWidth(row(L10n.text("Network"), network), in: body)
         WorkbenchUI.fillWidth(row(L10n.text("Admission boundary (not an OS sandbox)"), boundary), in: body)
-        WorkbenchUI.fillWidth(row("Approval Policy", approval), in: body)
-        WorkbenchUI.fillWidth(row("Approval Reviewer", reviewer), in: body)
+        WorkbenchUI.fillWidth(row(L10n.text("Approval policy"), approval), in: body)
+        WorkbenchUI.fillWidth(row(L10n.text("Approval reviewer"), reviewer), in: body)
         approval.target = self; approval.action = #selector(toggleCustom)
         for (key, title) in [("file_writes", L10n.text("File writes")), ("commands", L10n.text("Command")), ("network", L10n.text("Network")),
                               ("mcp", "MCP"), ("management", L10n.text("Management")), ("other", L10n.text("Other"))] {

@@ -76,6 +76,7 @@ final class DesktopPermissionsWindowController: NSWindowController {
         appManagementText.orientation = .vertical
         appManagementText.alignment = .leading
         appManagementText.spacing = 3
+        appManagementText.setClippingResistancePriority(.defaultLow, for: .horizontal)
         appManagementDetail.widthAnchor.constraint(equalTo: appManagementText.widthAnchor).isActive = true
         let appManagementButton = NSButton(
             title: L10n.text("Open App Management settings"),
@@ -83,7 +84,7 @@ final class DesktopPermissionsWindowController: NSWindowController {
             action: #selector(openAppManagementSettings)
         )
         appManagementButton.bezelStyle = .rounded
-        let appManagementRow = NSStackView(views: [appManagementText, appManagementButton])
+        let appManagementRow = NSStackView(views: [appManagementText, NSView(), appManagementButton])
         appManagementRow.orientation = .horizontal
         appManagementRow.alignment = .centerY
         appManagementRow.spacing = 8
@@ -130,6 +131,7 @@ final class DesktopPermissionsWindowController: NSWindowController {
         text.orientation = .vertical
         text.alignment = .leading
         text.spacing = 3
+        text.setClippingResistancePriority(.defaultLow, for: .horizontal)
         detail.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
 
         let status = PermissionUI.statusLabel()
@@ -143,7 +145,7 @@ final class DesktopPermissionsWindowController: NSWindowController {
         settings.bezelStyle = .rounded
         settings.tag = kind.rawValue
 
-        let row = NSStackView(views: [text, status, request, settings])
+        let row = NSStackView(views: [text, NSView(), status, request, settings])
         row.orientation = .horizontal
         row.alignment = .centerY
         row.spacing = 8
