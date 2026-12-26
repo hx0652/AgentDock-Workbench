@@ -58,6 +58,39 @@ enum FolderGrant {
 
     static func validate(_ url: URL, singleFile: Bool) throws -> Selection {
         let data = try bookmark(url,singleFile:singleFile)
+        return try checkBookmark(data,singleFile:singleFile)
+    }
+
+    // 拖放或粘贴的提供方有时只交付一个临时副本，绝不能将其显示为原件。
+    static func transferred(_ url: URL, inPlace: Bool) throws -> Selection {
+        guard inPlace, url.isFileURL else {
+            throw DockError("来源没有交付原位置。未导入副本，也没有更改原授权。")
+        }
+        let coordinator = NSFileCoordinator(filePresenter:nil)
+        var error: NSError?
+        var result: Result<(Data,Bool),Error>?
+        coordinator.coordinate(readingItemAt:url,options:[],error:&error) { current in
+            result = Result {
+                guard current.standardizedFileURL == url.standardizedFileURL else {
+                    throw DockError("文件提供方返回了另一个位置，请重新选择。")
+                }
+                let scoped = current.startAccessingSecurityScopedResource()
+                defer { if scoped { current.stopAccessingSecurityScopedResource() } }
+                let keys = try current.resourceValues(forKeys:[.isDirectoryKey,.isRegularFileKey,.isSymbolicLinkKey])
+                guard keys.isSymbolicLink == false, keys.isDirectory == true || keys.isRegularFile == true else {
+                    throw DockError("请选择一个文件夹或普通文件。")
+                }
+                let single = keys.isRegularFile == true
+                return (try bookmark(current,singleFile:single),single)
+            }
+        }
+        if let error { throw error }
+        guard let result else { throw DockError("文件提供方没有响应原址访问请求。") }
+        let (data,single) = try result.get()
+        return try checkBookmark(data,singleFile:single)
+    }
+
+    private static func checkBookmark(_ data: Data, singleFile: Bool) throws -> Selection {
         let saved = try resolve(data)
         let reopened = try open(selected:saved,unavailable:false,originals:nil,singleFile:singleFile)
         if singleFile {

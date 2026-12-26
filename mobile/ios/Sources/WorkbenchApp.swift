@@ -46,7 +46,7 @@ final class Phone: ObservableObject {
     @Published var code = ""
     @Published private(set) var folder: URL?
     @Published private(set) var singleFile = false
-    @Published private(set) var authorizing = false
+    @Published var authorizing = false
     @Published var accessNotice = ""
     @Published var accessFailed = false
     var locationName: String {
@@ -127,35 +127,38 @@ final class Phone: ObservableObject {
     func choose(_ url: URL, single: Bool) {
         guard !active, !authorizing else { return }
         authorizing = true
-        accessNotice = ""
+        accessNotice = "系统已返回所选位置，正在核对权限。"
         accessFailed = false
         Task {
-            defer { authorizing = false }
-            do {
-                let selection = try await Task.detached(priority:.userInitiated) { () throws -> FolderGrant.Selection? in
-                    let home = try SharedDocuments.local().root
-                    if !single, url.isFileURL, url.standardizedFileURL.path == home.standardizedFileURL.path {
-                        return nil
-                    }
-                    return try FolderGrant.validate(url,singleFile:single)
-                }.value
-                guard !active else { throw DockError("请先停止本次共享。") }
-                if let selection {
-                    UserDefaults.standard.set(selection.storedValue,forKey:FolderGrant.preference)
-                    folder = selection.url
-                    singleFile = selection.singleFile
-                    unavailableFolder = false
-                    allowEdits = false
-                    message = "已选中「\(locationName)」，请选择权限并上线。"
-                } else {
-                    useDocuments()
-                }
-                accessNotice = message
-            } catch {
-                accessFailed = true
-                accessNotice = "未更改共享位置 · " + error.localizedDescription
-                message = accessNotice
+            let selection = await Task.detached(priority:.userInitiated) {
+                Result { try FolderGrant.validate(url,singleFile:single) }
+            }.value
+            completeSelection(selection)
+        }
+    }
+
+    func completeSelection(_ result: Result<FolderGrant.Selection,Error>) {
+        defer { authorizing = false }
+        do {
+            guard !active else { throw DockError("请先停止本次共享。") }
+            let selection = try result.get()
+            let home = try SharedDocuments.local().root
+            if !selection.singleFile, selection.url.standardizedFileURL.path == home.standardizedFileURL.path {
+                useDocuments()
+                return
             }
+            UserDefaults.standard.set(selection.storedValue,forKey:FolderGrant.preference)
+            folder = selection.url
+            singleFile = selection.singleFile
+            unavailableFolder = false
+            allowEdits = false
+            message = "已选中「\(locationName)」，请选择权限并上线。"
+            accessFailed = false
+            accessNotice = message
+        } catch {
+            accessFailed = true
+            accessNotice = "未更改共享位置 · " + error.localizedDescription
+            message = accessNotice
         }
     }
 

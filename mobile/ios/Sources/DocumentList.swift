@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 struct DocumentList: View {
     @ObservedObject var phone: Phone
-    @State private var pickingFile = false
+    @StateObject private var picker = AccessPresenter()
     @State private var files: [URL] = []
     @State private var loading = true
     @State private var message = ""
@@ -12,7 +12,13 @@ struct DocumentList: View {
         List {
             Section {
                 Button {
-                    pickingFile = true
+                    picker.open(.copy) { result in
+                        switch result {
+                        case .success(let url?): phone.importDocument(url)
+                        case .success(nil): phone.fileMessage = "已取消导入。"
+                        case .failure(let error): phone.fileMessage = error.localizedDescription
+                        }
+                    }
                 } label: { Label("导入文件",systemImage:"square.and.arrow.down") }
                     .disabled(phone.importing)
                 if phone.importing { ProgressView("正在导入…") }
@@ -39,10 +45,7 @@ struct DocumentList: View {
             }
         }
         .navigationTitle("我的文稿")
-        .fileImporter(isPresented:$pickingFile, allowedContentTypes:[.data]) { result in
-            do { phone.importDocument(try result.get()) }
-            catch { phone.fileMessage = error.localizedDescription }
-        }
+        .background { PickerAnchor(presenter:picker).allowsHitTesting(false) }
         .task(id:phone.importing) {
             if !phone.importing { await reload() }
         }
