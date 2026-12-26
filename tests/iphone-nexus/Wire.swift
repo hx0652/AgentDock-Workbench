@@ -27,9 +27,10 @@ struct Wire {
         }
 
         // 同一设备从只读切到读写，再切回只读，检查 Nexus 实际发布的工具目录与拒绝行为。
-        for phase in 0...2 {
-            let writable = phase == 1
-            let files = try NodeFiles(folder:root,picked:false,writable:writable ? originals : nil)
+        for phase in 0...3 {
+            let single = phase == 3
+            let writable = phase == 1 || single
+            let files = try NodeFiles(folder:single ? disk : root,picked:false,writable:writable ? originals : nil,singleFile:single)
             let link = try Connection(pairing:pairing,files:files,info:{ ["os":"iOS"] },changed:{ print($0) })
             var ready = false
             let running = Task { try await link.run(device:pairing.deviceID) { ready = true } }
@@ -57,7 +58,22 @@ struct Wire {
             }
             let info = try await invoke("ios_device_info")
             guard info["read_only"] as? Bool == !writable else { throw DockError("permission mismatch") }
-            if !writable {
+            if single {
+                let sibling = root.appendingPathComponent("other.txt")
+                try Data("private".utf8).write(to:sibling)
+                let listing = try await invoke("ios_list_dir",["path":"."])
+                let rows = listing["entries"] as? [Object]
+                guard rows?.count == 1, rows?.first?["path"] as? String == file else { throw DockError("single-file catalog leaked siblings") }
+                var rejected = false
+                do { _ = try await invoke("ios_read_file",["path":"other.txt"]) } catch is DockError { rejected = true }
+                guard rejected else { throw DockError("read unselected sibling") }
+                let current = try await invoke("ios_read_file",["path":file])
+                guard let version = current["source_revision"] as? String else { throw DockError("unknown version") }
+                let changed = try await invoke("ios_apply_patch",["path":file,"source_revision":version,"old_text":"saved","new_text":"edited"])
+                guard changed["verified"] as? Bool == true, try Data(contentsOf:disk) == Data("edited".utf8),
+                      try Data(contentsOf:sibling) == Data("private".utf8) else { throw DockError("single document edit failed") }
+                print("PASS real MCP edit of the selected original and denied sibling access")
+            } else if !writable {
                 var rejected = false
                 do { _ = try await invoke("ios_write_file",["path":"denied","content":"no","mode":"create"]) }
                 catch is DockError { rejected = true }

@@ -45,8 +45,13 @@ final class Phone: ObservableObject {
     @Published var name = "iPhone"
     @Published var code = ""
     @Published private(set) var folder: URL?
+    @Published private(set) var singleFile = false
+    @Published private(set) var authorizing = false
+    @Published var accessNotice = ""
+    @Published var accessFailed = false
     var locationName: String {
         if unavailableFolder { return "上次的授权不可用" }
+        if singleFile, let folder { return "原文件 · " + folder.lastPathComponent }
         return folder?.lastPathComponent ?? "我的 iPhone → AgentDock"
     }
     @Published private(set) var keychainReady = false
@@ -62,7 +67,9 @@ final class Phone: ObservableObject {
     @Published var incoming: URL?
     @Published var fileMessage = ""
     let background = BackgroundSharing()
-    @Published var sharingMinutes = 60
+    @Published var sharingMinutes = 60 {
+        didSet { UserDefaults.standard.set(sharingMinutes,forKey:SharingWindow.preference) }
+    }
     private var retry: Task<Void,Never>?
     private var retryCount = 0
     private var wasBackgrounded = false
@@ -82,9 +89,14 @@ final class Phone: ObservableObject {
             keychainReady = true
             if let saved = pairing { address = saved.origin }
         } catch { message = error.localizedDescription }
-        if let data = UserDefaults.standard.data(forKey:FolderGrant.preference) {
-            do { folder = try FolderGrant.resolve(data) }
-            catch {
+        if let saved = UserDefaults.standard.object(forKey:SharingWindow.preference) as? Int,
+           saved == 0 || SharingWindow.minuteRange.contains(saved) { sharingMinutes = saved }
+        if let value = UserDefaults.standard.object(forKey:FolderGrant.preference) {
+            do {
+                let saved = try FolderGrant.Selection.restore(value)
+                folder = saved.url
+                singleFile = saved.singleFile
+            } catch {
                 unavailableFolder = true
                 message = "请在「文件访问权限」中重新授权或改用本机文稿。\n" + error.localizedDescription
             }
@@ -112,33 +124,51 @@ final class Phone: ObservableObject {
             message = "已清除本机配对。请在 Nexus 管理页撤销旧设备。"
         } catch { message = error.localizedDescription }
     }
-    func choose(_ directory: URL) {
-        guard !active else { return }
-        do {
-            let home = try SharedDocuments.local().root
-            if directory.isFileURL && directory.resolvingSymlinksInPath().path == home.resolvingSymlinksInPath().path {
-                useDocuments()
-                return
+    func choose(_ url: URL, single: Bool) {
+        guard !active, !authorizing else { return }
+        authorizing = true
+        accessNotice = ""
+        accessFailed = false
+        Task {
+            defer { authorizing = false }
+            do {
+                let selection = try await Task.detached(priority:.userInitiated) { () throws -> FolderGrant.Selection? in
+                    let home = try SharedDocuments.local().root
+                    if !single, url.isFileURL, url.standardizedFileURL.path == home.standardizedFileURL.path {
+                        return nil
+                    }
+                    return try FolderGrant.validate(url,singleFile:single)
+                }.value
+                guard !active else { throw DockError("请先停止本次共享。") }
+                if let selection {
+                    UserDefaults.standard.set(selection.storedValue,forKey:FolderGrant.preference)
+                    folder = selection.url
+                    singleFile = selection.singleFile
+                    unavailableFolder = false
+                    allowEdits = false
+                    message = "已选中「\(locationName)」，请选择权限并上线。"
+                } else {
+                    useDocuments()
+                }
+                accessNotice = message
+            } catch {
+                accessFailed = true
+                accessNotice = "未更改共享位置 · " + error.localizedDescription
+                message = accessNotice
             }
-            let bookmark = try FolderGrant.bookmark(directory)
-            let selected = try FolderGrant.resolve(bookmark)
-            // 持久授权重新打开成功后才替换原位置，失败时保留上次的选择。
-            _ = try FolderGrant.open(selected:selected, unavailable:false, originals:nil)
-            UserDefaults.standard.set(bookmark,forKey:FolderGrant.preference)
-            folder = selected
-            unavailableFolder = false
-            allowEdits = false
-            message = "已选中「\(locationName)」。返回「此 iPhone」即可上线共享。"
-        } catch { message = "未更改共享位置 · " + error.localizedDescription }
+        }
     }
 
     func useDocuments() {
         guard !active else { return }
         UserDefaults.standard.removeObject(forKey:FolderGrant.preference)
         folder = nil
+        singleFile = false
         unavailableFolder = false
         allowEdits = false
         message = "已选中「我的 iPhone → AgentDock」。"
+        accessFailed = false
+        accessNotice = message
     }
 
     func importDocument(_ source: URL) {
@@ -219,7 +249,7 @@ final class Phone: ObservableObject {
     }
 
     func start() {
-        guard pairing != nil, !active, !unavailableFolder else { return }
+        guard pairing != nil, !active, !authorizing, !unavailableFolder else { return }
         active = true
         connect()
         beginMonitoring()
@@ -238,6 +268,15 @@ final class Phone: ObservableObject {
 
     private func lostConnection(_ error: Error, key: UUID) {
         guard generation == key, active else { return }
+        // 原子替换后文件身份会变化。只接受当前连接已核验并固定的描述符。
+        if let files = connection?.files, files.singleFile {
+            do { rootID = try ShareRoot(files:files) }
+            catch {
+                stop()
+                message = "无法确认原文件身份 · " + error.localizedDescription
+                return
+            }
+        }
         connection = nil
         session = nil
         online = false
@@ -267,18 +306,18 @@ final class Phone: ObservableObject {
         do {
             let writable = allowEdits
             let originals = writable ? try OriginalStore.local() : nil
-            let files = try FolderGrant.open(selected:folder, unavailable:unavailableFolder, originals:originals)
+            let files = try FolderGrant.open(selected:folder, unavailable:unavailableFolder, originals:originals, singleFile:singleFile)
             let currentRoot = try ShareRoot(files:files)
             if let rootID, rootID != currentRoot {
-                throw DockError("原共享目录已更换，请检查后手动上线。")
+                throw DockError("原共享位置已更换，请检查后手动上线。")
             }
             rootID = currentRoot
-            let selected = folder != nil
+            let selection = singleFile ? "selected_file" : (folder != nil ? "selected_folder" : "app_documents")
             let bridge = try Connection(pairing: pairing, files: files, info: { [weak self] in
                 let device = UIDevice.current
                 var data: Object = ["device":device.model, "os":device.systemName,"os_version":device.systemVersion,
                                     "app_version":NodeProtocol.appVersion,
-                                    "scope":selected ? "selected_folder" : "app_documents",
+                                    "scope":selection,
                                     "low_power_mode":ProcessInfo.processInfo.isLowPowerModeEnabled,
                                     "language":Locale.current.identifier,"time_zone":TimeZone.current.identifier]
                 if let self {
@@ -313,7 +352,11 @@ final class Phone: ObservableObject {
                         if self.background.running {
                             bridge.checkLiveness { [weak self] in self?.background.confirmed() }
                         }
-                        self.message = writable ? "允许电脑在当前目录新建和修改文件，停止共享即撤销。" : "共享已开启，电脑可以只读访问当前目录。"
+                        if self.singleFile {
+                            self.message = writable ? "仅允许修改所选原文件，不能访问同级文件或新建文件。" : "电脑仅可读取所选原文件。"
+                        } else {
+                            self.message = writable ? "允许电脑在当前目录新建和修改文件，停止共享即撤销。" : "共享已开启，电脑可以只读访问当前目录。"
+                        }
                     }
                 } catch {
                     self?.lostConnection(error,key:key)
@@ -349,8 +392,9 @@ struct WorkbenchApp: App {
             .task {
                 do {
                     if CommandLine.arguments.contains("--verify-relaunch") {
+                        guard phone.sharingMinutes == 245 else { throw DockError("custom duration was not restored") }
                         try await SimulatorBackground.verify(phone.background)
-                    }
+                    } else { phone.sharingMinutes = 245 }
                     try await Task.detached(priority:.userInitiated) {
                         try RemoteEditChecks.run()
                         let receipt = CommandLine.arguments.contains("--verify-relaunch") ? "mcp-relaunch-pass" : "remote-edits-pass"
@@ -386,7 +430,7 @@ struct ShareView: View {
         NavigationStack {
             Form {
                 Section {
-                    Label(phone.online ? (phone.allowEdits ? "在线 · 可新建和修改" : "在线 · 只读共享") : (phone.waitingForNetwork ? "连接中断 · 等待恢复" : (phone.active ? "正在连接" : "本机未共享")),
+                    Label(phone.online ? (phone.allowEdits ? (phone.singleFile ? "在线 · 可修改原文件" : "在线 · 可新建和修改") : "在线 · 只读共享") : (phone.waitingForNetwork ? "连接中断 · 等待恢复" : (phone.active ? "正在连接" : "本机未共享")),
                           systemImage: phone.online ? "antenna.radiowaves.left.and.right" : "iphone")
                         .font(.headline).foregroundStyle(phone.online ? (phone.allowEdits ? Color.orange : Color.green) : Color.primary)
                     if !phone.message.isEmpty { Text(phone.message).font(.callout).textSelection(.enabled) }
@@ -418,12 +462,14 @@ struct ShareView: View {
                     }
                     Picker("共享权限", selection:$phone.allowEdits) {
                         Text("只读").tag(false)
-                        Text("允许新建和修改").tag(true)
+                        Text(phone.singleFile ? "允许修改原文件" : "允许新建和修改").tag(true)
                     }.pickerStyle(.segmented).disabled(phone.active)
                 } header: { Text("文件共享") } footer: {
-                    Text(phone.allowEdits
+                    if phone.singleFile {
+                        Text("仅共享这个原文件。其他文件不可见，修改前会备份，部分文件提供方只允许读取。")
+                    } else { Text(phone.allowEdits
                          ? "电脑可直接新建和修改这里的文件，覆盖前保留最近一份原件。切到后台仍保留写入授权。"
-                         : "电脑可读取这里的普通文件。要直接编辑原件，请选「允许新建和修改」。")
+                         : "电脑可读取这里的普通文件。要直接编辑原件，请选「允许新建和修改」。") }
                 }
                 Section {
                     SharingControls(phone:phone, background:phone.background)
@@ -432,16 +478,17 @@ struct ShareView: View {
                         Button(phone.allowEdits ? "开启读写共享…" : "上线共享") {
                             if phone.allowEdits { granting = true }
                             else { phone.start() }
-                        }.disabled(phone.pairing == nil || phone.unavailableFolder || phone.importing)
+                        }.disabled(phone.pairing == nil || phone.unavailableFolder || phone.authorizing || phone.importing)
                         .confirmationDialog("允许本次远程写入？",isPresented:$granting,titleVisibility:.visible) {
                             Button("允许并上线共享",role:.destructive) { phone.start() }
                             Button("取消",role:.cancel) { phone.allowEdits = false }
                         } message: {
-                            Text("已授权的 Nexus 客户端能读取、新建和覆盖「" + (phone.locationName) + "」及子目录内的普通文件。切到后台后授权仍然有效，不会逐次询问。")
+                            Text(phone.singleFile ? "已授权的 Nexus 客户端可以读取和覆盖「" + phone.locationName + "」。后台授权仍然有效，不会逐次询问。" :
+                                 "已授权的 Nexus 客户端能读取、新建和覆盖「" + phone.locationName + "」及子目录内的普通文件。切到后台后授权仍然有效，不会逐次询问。")
                         }
                     }
                 } footer: {
-                    Text("普通共享可能在后台暂停，恢复时会核对原目录和连接。停止共享或退出进程后需重新上线。")
+                    Text("普通共享可能在后台暂停，恢复时会核对原位置和连接。停止共享或退出进程后需重新上线。")
                 }
                 Section {
                     NavigationLink {

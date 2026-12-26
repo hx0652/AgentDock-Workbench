@@ -75,6 +75,7 @@ launch)
         sleep 1
     done
     grep -qx 'PASS' "$data/tmp/mcp-relaunch-pass"
+    echo "PASS: custom duration restored after relaunch"
     echo "PASS: MCP credentials survived process restart and were explicitly forgotten"
     test -s "$data/tmp/scheduler-result"
     echo "PASS: native scheduler response and stop handling, $(cat "$data/tmp/scheduler-result")"

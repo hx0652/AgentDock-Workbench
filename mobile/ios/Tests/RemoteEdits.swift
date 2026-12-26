@@ -24,7 +24,66 @@ enum RemoteEditChecks {
         try require(!plan.confirm(at:plan.end) && plan.remaining(at:plan.end) == 0,"late reply")
         try require(plan.remaining(at:plan.end.advanced(by:.seconds(40))) == 0,"expired session")
         try require(SharingWindow(minutes:120,now:start).total == 720,"maximum window")
+        for input in ["", "0", "0.5", "-1", "+1", "1000000", "999999999999999999999", "1e2", "10 0"] {
+            try require(SharingWindow.parseMinutes(input) == nil,"accepted invalid custom duration")
+        }
+        for minutes in [1,7,15,61,120,121,240,1440,999999] {
+            try require(SharingWindow.parseMinutes(" \(minutes) ") == minutes,"incorrect custom duration")
+            let custom = SharingWindow(minutes:minutes,now:start)
+            try require(custom.remaining(at:start) == minutes * 60 && custom.total == Int64(minutes * 6),"duration mismatch")
+        }
+        print("PASS: custom minutes including over two hours and rejected invalid input")
         print("PASS: timed connection monitoring, duplicates, suspension and deadline")
+    }
+
+    static func verifySelectedFile(base: URL) throws {
+        let documents = try SharedDocuments.local().root
+        let name = "only-" + UUID().uuidString + ".conf"
+        let file = documents.appendingPathComponent(name)
+        let sibling = documents.appendingPathComponent("sibling-" + UUID().uuidString + ".txt")
+        try Data("one=1\n".utf8).write(to:file)
+        try Data("private".utf8).write(to:sibling)
+        let selected = try FolderGrant.validate(file,singleFile:true)
+        let restored = try FolderGrant.Selection.restore(selected.storedValue)
+        try require(restored.singleFile,"file bookmark became a directory")
+        try denied { _ = try FolderGrant.Selection.restore(["invalid":Data()]) }
+        try denied { _ = try FolderGrant.open(selected:nil,unavailable:false,originals:nil,singleFile:true) }
+        try denied { _ = try FolderGrant.validate(documents,singleFile:true) }
+        try denied { _ = try FolderGrant.validate(file,singleFile:false) }
+        let store = OriginalStore(directory:base.appendingPathComponent("single-originals"))
+        let readOnly = try FolderGrant.open(selected:restored.url,unavailable:false,originals:nil,singleFile:true)
+        let rw = try FolderGrant.open(selected:restored.url,unavailable:false,originals:store,singleFile:true)
+        let listing = try rw.list(".",offset:0)
+        let rows = listing["entries"] as? [Object]
+        try require(rows?.count == 1 && rows?.first?["name"] as? String == name,"sibling visible")
+        try denied { _ = try rw.list("..",offset:0) }
+        try denied { _ = try rw.openRelative(".",directory:true) }
+        for foreign in [sibling.lastPathComponent, "../"+name, "./"+name, file.path, name+"/other"] {
+            try denied { _ = try rw.read(foreign,offset:0,revision:nil,binary:false) }
+            try denied { _ = try rw.edit(foreign,change:.create(Data("other".utf8))) }
+        }
+        let first = try rw.read(name,offset:0,revision:nil,binary:false)
+        guard let revision = first["source_revision"] as? String else { throw DockError("missing revision") }
+        let patch = FileEdit.patch(Data("1".utf8), Data("2".utf8), revision)
+        try denied { _ = try readOnly.edit(name,change:patch) }
+        try denied { _ = try rw.edit(name,change:.create(Data("new".utf8))) }
+        let result = try rw.edit(name,change:patch)
+        try require(result["verified"] as? Bool == true && result["backed_up"] as? Bool == true,"unverified file write")
+        try require(try Data(contentsOf:file) == Data("one=2\n".utf8),"edited a copy")
+        let backups = try store.entries()
+        try require(backups.count == 1,"missing single-file backup")
+        try require(try Data(contentsOf:backups[0].url) == Data("one=1\n".utf8),"incorrect backup")
+        try denied { _ = try rw.edit(name,change:patch) }
+        let second = try rw.read(name,offset:0,revision:nil,binary:false)
+        guard let next = second["source_revision"] as? String else { throw DockError("missing updated revision") }
+        _ = try rw.edit(name,change:.replace(Data("two".utf8),next))
+        try require(try Data(contentsOf:file) == Data("two".utf8),"replacement failed")
+        try require(try Data(contentsOf:sibling) == Data("private".utf8),"sibling modified")
+        try Data("external".utf8).write(to:file,options:.atomic)
+        try denied { _ = try rw.read(name,offset:0,revision:nil,binary:false) }
+        rw.revoke()
+        try denied { _ = try rw.edit(name,change:patch) }
+        print("PASS: in-place single file, private siblings, restricted paths, revision, backup, revocation and substitution")
     }
 
     static func verifyDocumentAccess(base:URL) throws {
@@ -101,6 +160,7 @@ enum RemoteEditChecks {
         try verifyMonitoring()
         try verifyDocumentAccess(base:base)
         try verifyDirectSharing(base:base)
+        try verifySelectedFile(base:base)
         let shared = base.appendingPathComponent("shared", isDirectory:true)
         let storage = OriginalStore(directory:base.appendingPathComponent("private",isDirectory:true))
         let group = shared.appendingPathComponent("配置", isDirectory:true)

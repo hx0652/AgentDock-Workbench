@@ -42,7 +42,7 @@ jobs:
           (pathlib.Path(os.environ["RUNNER_TEMP"]) / "Loopback.swift").write_text(local)
           PY
           xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library \
-              Sources/{NodeFiles,Originals,FileEdits,Connection,Desktop,CodexChannel,SharingWindow}.swift \
+              Sources/{NodeFiles,Originals,FileEdits,Connection,Desktop,CodexChannel,SharingWindow,SingleDocument}.swift \
               "$RUNNER_TEMP/Loopback.swift" ../../tests/iphone-nexus/Wire.swift -o "$RUNNER_TEMP/wire"
       - name: Pair, edit and revoke over NexusDock 0.9.1
         shell: bash

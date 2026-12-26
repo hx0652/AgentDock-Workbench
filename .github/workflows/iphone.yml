@@ -23,7 +23,7 @@ jobs:
       - name: Test node protocol, iPhone file edits, boundaries and desktop edits
         run: |
           cd mobile/ios
-          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Originals,FileEdits,Bridge,Connection,Desktop,CodexChannel,SharedDocuments,SharingWindow}.swift Tests/Checks.swift Tests/RemoteEdits.swift -o "$RUNNER_TEMP/ios-checks"
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Originals,FileEdits,Bridge,Connection,Desktop,CodexChannel,SharedDocuments,SharingWindow,SingleDocument}.swift Tests/Checks.swift Tests/RemoteEdits.swift -o "$RUNNER_TEMP/ios-checks"
           "$RUNNER_TEMP/ios-checks"
       - uses: actions/upload-artifact@v4
         with:

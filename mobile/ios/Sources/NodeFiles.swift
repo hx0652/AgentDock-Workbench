@@ -29,6 +29,7 @@ func digest(_ bytes: Data) -> String {
 final class NodeFiles: @unchecked Sendable {
     let root: Int32
     let folder: URL
+    let singleFile: Bool
     let originals: OriginalStore?
     let writeLock = NSLock()
     private let accessLock = NSLock()
@@ -37,18 +38,29 @@ final class NodeFiles: @unchecked Sendable {
     static let chunk = 48 * 1024
 
     // 仅本次上线持有写权限。只读会话不创建备份库，也不能在连接中途升级权限。
-    init(folder: URL, picked: Bool, writable: OriginalStore? = nil) throws {
+    init(folder: URL, picked: Bool, writable: OriginalStore? = nil, singleFile: Bool = false) throws {
+        self.singleFile = singleFile
         self.folder = folder
         self.originals = writable
-        guard folder.isFileURL else { throw DockError("请选择本地可读文件夹") }
+        guard folder.isFileURL else { throw DockError("请选择可读取的位置") }
+        if singleFile, try Self.components(folder.lastPathComponent).count != 1 { throw DockError("文件名无效") }
         if picked && !folder.startAccessingSecurityScopedResource() {
-            throw DockError("未获得所选目录的访问权限，请重新选择。")
+            throw DockError("未获得所选位置的访问权限，请重新选择。")
         }
-        let fd = Darwin.open(folder.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let flags = O_RDONLY | O_NOFOLLOW | O_CLOEXEC | (singleFile ? O_NONBLOCK : O_DIRECTORY)
+        let fd = Darwin.open(folder.path, flags)
         guard fd >= 0 else {
-            let error = Self.failure("无法打开共享目录")
+            let error = Self.failure(singleFile ? "文件尚未下载或无法打开" : "无法打开共享目录")
             if picked { folder.stopAccessingSecurityScopedResource() }
             throw error
+        }
+        if singleFile {
+            var info = stat()
+            guard fstat(fd,&info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else {
+                Darwin.close(fd)
+                if picked { folder.stopAccessingSecurityScopedResource() }
+                throw DockError("仅能授权普通文件，不允许链接、目录或特殊文件。")
+            }
         }
         root = fd
         scope = picked ? folder : nil
@@ -105,6 +117,7 @@ final class NodeFiles: @unchecked Sendable {
     }
 
     func openRelative(_ path: String, directory: Bool) throws -> Int32 {
+        guard !singleFile else { throw DockError("单文件授权不允许遍历目录") }
         let parts = directory && path == "." ? [] : try Self.components(path)
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
@@ -124,6 +137,16 @@ final class NodeFiles: @unchecked Sendable {
     }
 
     func list(_ path: String, offset: Int) throws -> Object {
+        if singleFile {
+            guard path == ".", offset == 0 || offset == 1 else { throw DockError("仅可列举获授权的单个文件") }
+            return try coordinateRead { fd in
+                var st = stat()
+                guard fstat(fd,&st) == 0 else { throw Self.failure("无法获取文件大小") }
+                let name = self.folder.lastPathComponent
+                let row: Object = ["name":name, "path":name, "type":"file", "size_bytes":st.st_size]
+                return ["entries":offset == 0 ? [row] : [], "total":1, "next_offset":1, "has_more":false]
+            }
+        }
         let fd = try openRelative(path, directory: true)
         guard let dir = fdopendir(fd) else {
             let error = Self.failure("无法列出目录")
@@ -161,8 +184,18 @@ final class NodeFiles: @unchecked Sendable {
     }
 
     func read(_ path: String, offset: Int, revision: String?, binary: Bool) throws -> Object {
+        if singleFile {
+            try checkSinglePath(path)
+            return try coordinateRead { fd in
+                try self.readOpened(fd, path:path, offset:offset, revision:revision, binary:binary)
+            }
+        }
         let fd = try openRelative(path, directory: false)
         defer { Darwin.close(fd) }
+        return try readOpened(fd, path:path, offset:offset, revision:revision, binary:binary)
+    }
+
+    private func readOpened(_ fd: Int32, path: String, offset: Int, revision: String?, binary: Bool) throws -> Object {
         var st = stat()
         guard fstat(fd, &st) == 0 else { throw Self.failure("无法读取文件信息") }
         guard st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1 else { throw DockError("只开放普通文件") }

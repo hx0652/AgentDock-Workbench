@@ -93,6 +93,7 @@ extension NodeFiles {
         defer { writeLock.unlock() }
         try Task.checkCancellation()
         guard canWrite else { throw DockError("共享已关闭") }
+        if singleFile { return try editSingle(path,change:change,store:originals) }
         let dir = try openRelative(parent, directory: true)
         defer { Darwin.close(dir) }
         let url = parts.reduce(folder) { $0.appendingPathComponent($1, isDirectory: false) }
@@ -144,6 +145,10 @@ extension NodeFiles {
         let fd = openat(dir, leaf, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Self.failure("无法读取待核对文件") }
         defer { Darwin.close(fd) }
+        return try snapshotOpened(fd)
+    }
+
+    func snapshotOpened(_ fd: Int32) throws -> (Data, stat) {
         var st = stat(), after = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_nlink == 1,
               st.st_size >= 0, st.st_size <= FileEdit.maxDocument else {

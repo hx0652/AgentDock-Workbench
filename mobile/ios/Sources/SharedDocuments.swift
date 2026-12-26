@@ -14,30 +14,65 @@ enum FolderGrant {
     }
     // 默认共享本机文稿，只有用户明确授权其他位置时才改用已保存的书签。
     // 原授权失效时保持关闭，避免将另一个目录意外暴露给设备。
-    static func open(selected: URL?, unavailable: Bool, originals: OriginalStore?) throws -> NodeFiles {
-        guard !unavailable else { throw DockError("文件夹授权已失效，请检查文件访问权限。") }
+    static func open(selected: URL?, unavailable: Bool, originals: OriginalStore?, singleFile: Bool = false) throws -> NodeFiles {
+        guard !unavailable, !singleFile || selected != nil else { throw DockError("文件授权已失效，请检查文件访问权限。") }
         if let selected {
-            return try NodeFiles(folder:selected, picked:!localDirectory(selected), writable:originals)
+            return try NodeFiles(folder:selected, picked:!localDirectory(selected), writable:originals, singleFile:singleFile)
         }
         return try NodeFiles(folder:SharedDocuments.local().root, picked:false, writable:originals)
     }
 
-    static func bookmark(_ url: URL) throws -> Data {
+    static func bookmark(_ url: URL, singleFile: Bool = false) throws -> Data {
         guard url.isFileURL else { throw DockError("请选择「文件」中的目录。") }
         let scoped = try !localDirectory(url)
         guard !scoped || url.startAccessingSecurityScopedResource() else {
-            throw DockError("无法访问该文件夹。请进入具体文件夹后点「打开」。")
+            throw DockError("提供方未授予访问权。请选具体的文件夹或已经下载的原文件。")
         }
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        let keys = try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey])
-        guard keys.isDirectory == true && keys.isSymbolicLink != true else { throw DockError("请选择普通文件夹。") }
+        let keys = try url.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey,.isRegularFileKey])
+        guard keys.isSymbolicLink != true, (singleFile ? keys.isRegularFile : keys.isDirectory) == true else {
+            throw DockError(singleFile ? "请选择单个普通文件。" : "请选择普通文件夹。")
+        }
         return try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
+    }
+
+    struct Selection: Sendable {
+        let url: URL
+        let data: Data
+        let singleFile: Bool
+        var storedValue: Any {
+            if singleFile { return ["single":data] }
+            return data
+        }
+
+        static func restore(_ value: Any) throws -> Selection {
+            if let data = value as? Data {
+                return Selection(url:try FolderGrant.resolve(data),data:data,singleFile:false)
+            }
+            guard let record = value as? [String:Data], let data = record["single"] else {
+                throw DockError("保存的位置数据不可用，请重新选择。")
+            }
+            return Selection(url:try FolderGrant.resolve(data),data:data,singleFile:true)
+        }
+    }
+
+    static func validate(_ url: URL, singleFile: Bool) throws -> Selection {
+        let data = try bookmark(url,singleFile:singleFile)
+        let saved = try resolve(data)
+        let reopened = try open(selected:saved,unavailable:false,originals:nil,singleFile:singleFile)
+        if singleFile {
+            _ = try reopened.list(".",offset:0)
+        } else {
+            let fd = try reopened.openRelative(".",directory:true)
+            Darwin.close(fd)
+        }
+        return Selection(url:saved,data:data,singleFile:singleFile)
     }
 
     static func resolve(_ bookmark: Data) throws -> URL {
         var stale = false
         let url = try URL(resolvingBookmarkData:bookmark,bookmarkDataIsStale:&stale)
-        guard !stale, url.isFileURL else { throw DockError("保存的文件夹授权已失效，请重新选择。") }
+        guard !stale, url.isFileURL else { throw DockError("保存的文件授权已失效，请重新选择。") }
         return url
     }
 }

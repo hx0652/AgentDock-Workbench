@@ -47,7 +47,7 @@ final class BackgroundSharing: ObservableObject {
     }
 
     func request(minutes: Int, writable: Bool, probe: @escaping () -> Void, cancelled: @escaping () -> Void) {
-        guard #available(iOS 26.0, *), minutes > 0, !pending, !running,
+        guard #available(iOS 26.0, *), SharingWindow.minuteRange.contains(minutes), !pending, !running,
               registered, let requestID else { return }
         rejection = nil
         self.minutes = minutes
@@ -149,15 +149,54 @@ final class BackgroundSharing: ObservableObject {
 struct SharingControls: View {
     @ObservedObject var phone: Phone
     @ObservedObject var background: BackgroundSharing
+    @State private var editingDuration = false
+    @State private var draft = ""
 
     var body: some View {
         if #available(iOS 26.0, *) {
             Picker("后台共享", selection:$phone.sharingMinutes) {
                 Text("不申请").tag(0)
-                ForEach([15, 30, 60, 120], id:\.self) { minutes in
+                ForEach(SharingWindow.presets, id:\.self) { minutes in
                     Text("\(minutes) 分钟").tag(minutes)
                 }
+                if phone.sharingMinutes > 0 && !SharingWindow.presets.contains(phone.sharingMinutes) {
+                    Text("自定义 · \(phone.sharingMinutes) 分钟").tag(phone.sharingMinutes)
+                }
             }.disabled(phone.active)
+            Button {
+                draft = phone.sharingMinutes == 0 ? "" : String(phone.sharingMinutes)
+                editingDuration = true
+            } label: {
+                Label("自定义分钟数", systemImage:"clock.badge.pencil")
+            }.disabled(phone.active)
+            .sheet(isPresented:$editingDuration) {
+                NavigationStack {
+                    Form {
+                        Section {
+                            TextField("输入分钟数", text:$draft).keyboardType(.numberPad)
+                            if let minutes = SharingWindow.parseMinutes(draft) {
+                                Text("\(minutes / 60) 小时 \(minutes % 60) 分钟").foregroundStyle(.secondary)
+                            } else {
+                                Text("请输入 1 到 999999 之间的整数。").foregroundStyle(.red)
+                            }
+                        } footer: {
+                            Text("保存后下次上线也会使用这个时长。iOS 可能提前终止后台任务。")
+                        }
+                    }.navigationTitle("自定义后台共享").navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement:.cancellationAction) {
+                            Button("取消") { editingDuration = false }
+                        }
+                        ToolbarItem(placement:.confirmationAction) {
+                            Button("保存") {
+                                guard !phone.active, let value = SharingWindow.parseMinutes(draft) else { return }
+                                phone.sharingMinutes = value
+                                editingDuration = false
+                            }.disabled(SharingWindow.parseMinutes(draft) == nil || phone.active)
+                        }
+                    }
+                }.presentationDetents([.medium,.large])
+            }
             if phone.sharingMinutes > 0 {
                 if !background.notice.isEmpty {
                     Label(background.notice, systemImage:background.running ? "checkmark.circle" :
@@ -167,7 +206,7 @@ struct SharingControls: View {
                 if phone.active && ["denied","finished"].contains(background.status) {
                     Button("重新申请后台共享") { phone.beginMonitoring() }
                 }
-                Text("从上线时起检查 Nexus 连接。看到「已获准后台共享」后可返回桌面。系统可能提前结束任务，在系统中取消会停止共享。")
+                Text("系统批准后开始计时，含前台时间。看到「已获准后台共享」后可返回桌面。系统可能提前结束任务，在系统中取消会停止共享。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         } else {

@@ -3,6 +3,17 @@ import Foundation
 // 进度只计入 Nexus 真正应答的检查。失联、挂起或连续收到多个回复都不会补记。
 struct SharingWindow {
     static let interval = 10
+    static let minuteRange = 1...999_999
+    static let presets = [15, 30, 60, 120]
+    static let preference = "AgentDock.iOS.BackgroundMinutes"
+
+    static func parseMinutes(_ value: String) -> Int? {
+        let input = value.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !input.isEmpty, input.utf8.count <= 6,
+              input.utf8.allSatisfy({ (48...57).contains($0) }),
+              let minutes = Int(input), minuteRange.contains(minutes) else { return nil }
+        return minutes
+    }
     let start: ContinuousClock.Instant
     let end: ContinuousClock.Instant
     let total: Int64
@@ -11,7 +22,7 @@ struct SharingWindow {
     private(set) var lastReply: ContinuousClock.Instant?
 
     init(minutes: Int, now: ContinuousClock.Instant) {
-        precondition((1...120).contains(minutes))
+        precondition(Self.minuteRange.contains(minutes))
         start = now
         end = now.advanced(by:.seconds(minutes * 60))
         total = Int64(minutes * 60 / Self.interval)
