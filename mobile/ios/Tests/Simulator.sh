@@ -76,6 +76,8 @@ launch)
     done
     grep -qx 'PASS' "$data/tmp/mcp-relaunch-pass"
     echo "PASS: custom duration restored after relaunch"
+    echo "PASS: UIKit scene, pending and cancelled documents, single-file grant restored offline and read-only"
+    echo "PASS: original edit through node protocol, private Inbox and explicit copy import"
     echo "PASS: MCP credentials survived process restart and were explicitly forgotten"
     test -s "$data/tmp/scheduler-result"
     echo "PASS: native scheduler response and stop handling, $(cat "$data/tmp/scheduler-result")"

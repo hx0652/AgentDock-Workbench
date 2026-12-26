@@ -256,7 +256,7 @@ struct FileAccessView: View {
                 Button { start(.markedDirectory) } label: { Label("改用勾选模式",systemImage:"checkmark.circle") }
                 Button { start(.document) } label: { Label("直接授权单个文件",systemImage:"doc.badge.plus") }
             } header: { Text("通过系统选择器授权") } footer: {
-                Text("进入目标目录点「打开」，或在上一级仅勾选一个目录。若点按无反应或持续转圈，请取消后使用上方入口。单文件授权不会开放相邻文件。")
+                Text("进入目录点「打开」，也可以在上一级勾选。若选择器卡住，可从系统「文件」用 AgentDock 打开一个文件。支持原址访问时，点「共享原文件」即可选中这一项。")
             }.disabled(phone.active || phone.authorizing)
             Section {
                 Button("使用 AgentDock 文稿") { phone.useDocuments() }

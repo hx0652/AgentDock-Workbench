@@ -64,7 +64,10 @@ final class Phone: ObservableObject {
     @Published private(set) var unavailableFolder = false
     @Published private(set) var waitingForNetwork = false
     @Published var importing = false
-    @Published var incoming: URL?
+    @Published var incoming: IncomingDocument?
+    @Published var tab = 0
+    @Published var sharePath = NavigationPath()
+    @Published var sceneActive = false
     @Published var fileMessage = ""
     let background = BackgroundSharing()
     @Published var sharingMinutes = 60 {
@@ -125,7 +128,7 @@ final class Phone: ObservableObject {
         } catch { message = error.localizedDescription }
     }
     func choose(_ url: URL, single: Bool) {
-        guard !active, !authorizing else { return }
+        guard !active, !authorizing, incoming == nil else { return }
         authorizing = true
         accessNotice = "系统已返回所选位置，正在核对权限。"
         accessFailed = false
@@ -252,7 +255,7 @@ final class Phone: ObservableObject {
     }
 
     func start() {
-        guard pairing != nil, !active, !authorizing, !unavailableFolder else { return }
+        guard pairing != nil, !active, !authorizing, !unavailableFolder, incoming == nil else { return }
         active = true
         connect()
         beginMonitoring()
@@ -372,55 +375,36 @@ final class Phone: ObservableObject {
     }
 }
 
-@main
 @MainActor
-struct WorkbenchApp: App {
-    @StateObject private var phone: Phone
-
-    init() {
-        let model = Phone()
-        model.background.register()
-        _phone = StateObject(wrappedValue:model)
-    }
-    @Environment(\.scenePhase) private var phase
-    var body: some Scene {
-        WindowGroup {
-            TabView {
-                ShareView(phone: phone).tabItem { Label("此 iPhone", systemImage:"iphone") }
-                DesktopView(server:phone.address).tabItem { Label("访问电脑",systemImage:"desktopcomputer") }
-            }
-            .tint(.indigo)
-            .overlay { if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea() } }
-            #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
-            .task {
-                do {
-                    if CommandLine.arguments.contains("--verify-relaunch") {
-                        guard phone.sharingMinutes == 245 else { throw DockError("custom duration was not restored") }
-                        try await SimulatorBackground.verify(phone.background)
-                    } else { phone.sharingMinutes = 245 }
-                    try await Task.detached(priority:.userInitiated) {
-                        try RemoteEditChecks.run()
-                        let receipt = CommandLine.arguments.contains("--verify-relaunch") ? "mcp-relaunch-pass" : "remote-edits-pass"
-                        let report = FileManager.default.temporaryDirectory.appendingPathComponent(receipt)
-                        try Data("PASS".utf8).write(to:report, options:.atomic)
-                    }.value
-                } catch { preconditionFailure("Simulator file edit tests failed: \(error)") }
-            }
-            #endif
-            .onChange(of: phase) { state in
-                if state == .background { phone.enteredBackground() }
-                if state == .active { phone.becameActive() }
-            }
-            .onOpenURL { url in
-                guard url.isFileURL else { return }
-                phone.incoming = url
-            }
-            .alert("导入到 AgentDock 文稿？", isPresented:Binding(get:{phone.incoming != nil},set:{ if !$0 { phone.incoming = nil } }),presenting:phone.incoming) { source in
-                Button("导入文件") { phone.importDocument(source) }
-                Button("取消",role:.cancel) { }
-            } message: { source in
-                Text(source.lastPathComponent + "\n文稿共享开启时，已授权的电脑可以访问此副本。")
-            }
+struct WorkbenchRoot: View {
+    @ObservedObject var phone: Phone
+    var body: some View {
+        TabView(selection:$phone.tab) {
+            ShareView(phone:phone).tabItem { Label("此 iPhone", systemImage:"iphone") }.tag(0)
+            DesktopView(server:phone.address).tabItem { Label("访问电脑",systemImage:"desktopcomputer") }.tag(1)
+        }
+        .tint(.indigo)
+        .overlay { if !phone.sceneActive { Color(uiColor:.systemBackground).ignoresSafeArea() } }
+        #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
+        .task {
+            do {
+                try await SimulatorBackground.verifyDocumentHandoff(phone)
+                if CommandLine.arguments.contains("--verify-relaunch") {
+                    guard phone.sharingMinutes == 245 else { throw DockError("custom duration was not restored") }
+                    try await SimulatorBackground.verify(phone.background)
+                } else { phone.sharingMinutes = 245 }
+                try await Task.detached(priority:.userInitiated) {
+                    try RemoteEditChecks.run()
+                    let receipt = CommandLine.arguments.contains("--verify-relaunch") ? "mcp-relaunch-pass" : "remote-edits-pass"
+                    let report = FileManager.default.temporaryDirectory.appendingPathComponent(receipt)
+                    try Data("PASS".utf8).write(to:report, options:.atomic)
+                }.value
+            } catch { preconditionFailure("Simulator file edit tests failed: \(error)") }
+        }
+        #endif
+        .sheet(item:$phone.incoming) { item in
+            IncomingDocumentView(phone:phone, item:item)
+                .overlay { if !phone.sceneActive { Color(uiColor:.systemBackground).ignoresSafeArea() } }
         }
     }
 }
@@ -430,7 +414,7 @@ struct ShareView: View {
     @State private var forgetting = false
     @State private var granting = false
     var body: some View {
-        NavigationStack {
+        NavigationStack(path:$phone.sharePath) {
             Form {
                 Section {
                     Label(phone.online ? (phone.allowEdits ? (phone.singleFile ? "在线 · 可修改原文件" : "在线 · 可新建和修改") : "在线 · 只读共享") : (phone.waitingForNetwork ? "连接中断 · 等待恢复" : (phone.active ? "正在连接" : "本机未共享")),

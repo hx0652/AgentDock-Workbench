@@ -8,7 +8,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleShortVersionString</key><string>1.1.11</string>
-    <key>CFBundleVersion</key><string>9</string>
+    <key>CFBundleVersion</key><string>10</string>
     <key>UIBackgroundModes</key><array><string>processing</string></array>
     <key>BGTaskSchedulerPermittedIdentifiers</key><array>
         <string>io.github.hx0652.agentdock.workbench.sharing</string>
@@ -27,7 +27,7 @@
     <key>CFBundleDocumentTypes</key><array>
         <dict>
             <key>CFBundleTypeName</key><string>AgentDock Shared Document</string>
-            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>LSItemContentTypes</key><array><string>public.data</string><string>io.github.hx0652.agentdock.configuration</string></array>
         </dict>

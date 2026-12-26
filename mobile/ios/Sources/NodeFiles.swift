@@ -36,6 +36,23 @@ final class NodeFiles: @unchecked Sendable {
     private var revoked = false
     private let scope: URL?
     static let chunk = 48 * 1024
+    private let isLocalDocuments: Bool
+
+    // iOS 可在用户确认导入前把副本放进本应用的 Documents/Inbox。
+    // 仅保留本机这个收件箱，不限制用户在其他授权位置创建的同名文件夹。
+    static func documentLocation(_ url: URL) throws -> (root: Bool, inbox: Bool) {
+        let docs = try FileManager.default.url(for:.documentDirectory,in:.userDomainMask,appropriateFor:nil,create:false)
+        let home = docs.resolvingSymlinksInPath().pathComponents
+        let path = url.resolvingSymlinksInPath().pathComponents
+        guard path.starts(with:home) else { return (false,false) }
+        return (path.count == home.count, path.dropFirst(home.count).first?.lowercased() == "inbox")
+    }
+
+    func checkInbox(_ parts: [String]) throws {
+        if isLocalDocuments && parts.first?.lowercased() == "inbox" {
+            throw DockError("系统收件箱不共享。请先在 AgentDock 中明确导入副本。")
+        }
+    }
 
     // 仅本次上线持有写权限。只读会话不创建备份库，也不能在连接中途升级权限。
     init(folder: URL, picked: Bool, writable: OriginalStore? = nil, singleFile: Bool = false) throws {
@@ -43,6 +60,9 @@ final class NodeFiles: @unchecked Sendable {
         self.folder = folder
         self.originals = writable
         guard folder.isFileURL else { throw DockError("请选择可读取的位置") }
+        let location = try Self.documentLocation(folder)
+        guard !location.inbox else { throw DockError("系统收件箱中的文件是临时副本，不能共享原件。") }
+        isLocalDocuments = location.root
         if singleFile, try Self.components(folder.lastPathComponent).count != 1 { throw DockError("文件名无效") }
         if picked && !folder.startAccessingSecurityScopedResource() {
             throw DockError("未获得所选位置的访问权限，请重新选择。")
@@ -119,6 +139,7 @@ final class NodeFiles: @unchecked Sendable {
     func openRelative(_ path: String, directory: Bool) throws -> Int32 {
         guard !singleFile else { throw DockError("单文件授权不允许遍历目录") }
         let parts = directory && path == "." ? [] : try Self.components(path)
+        try checkInbox(parts)
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
         for (i, part) in parts.enumerated() {
@@ -167,6 +188,7 @@ final class NodeFiles: @unchecked Sendable {
                 String(decoding: buf.prefix(Int(item.pointee.d_namlen)), as: UTF8.self)
             }
             if name.hasPrefix(".") || name.contains("\\") { continue }
+            if isLocalDocuments && path == "." && name.lowercased() == "inbox" { continue }
             var info = stat()
             guard fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw Self.failure("目录项已变动") }
             let kind = info.st_mode & S_IFMT

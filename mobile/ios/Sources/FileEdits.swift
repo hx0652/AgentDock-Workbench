@@ -94,6 +94,7 @@ extension NodeFiles {
         try Task.checkCancellation()
         guard canWrite else { throw DockError("共享已关闭") }
         if singleFile { return try editSingle(path,change:change,store:originals) }
+        try checkInbox(parts)
         let dir = try openRelative(parent, directory: true)
         defer { Darwin.close(dir) }
         let url = parts.reduce(folder) { $0.appendingPathComponent($1, isDirectory: false) }

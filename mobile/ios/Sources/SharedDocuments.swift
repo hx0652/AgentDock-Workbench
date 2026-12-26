@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-/// 不持久化在线状态或编辑授权，只记住用户主动选过的目录。
+/// 不持久化在线状态或编辑授权，只记住用户主动选过的文件或目录。
 enum FolderGrant {
     static let preference = "AgentDock.iOS.SharedDirectory"
 
@@ -110,6 +110,48 @@ enum FolderGrant {
     }
 }
 
+// openInPlace 只能来自系统交接上下文。收到 URL 本身不代表允许访问原位置。
+struct IncomingDocument: Identifiable, Sendable {
+    let id = UUID()
+    let url: URL
+    let openInPlace: Bool
+
+    func inspect() throws -> Original {
+        guard openInPlace else { throw DockError("来源只发送了副本，没有开放原位置。") }
+        guard url.isFileURL else { throw DockError("需要一个文件地址。") }
+        let path = url.resolvingSymlinksInPath().pathComponents
+        guard !(try NodeFiles.documentLocation(url)).inbox,
+              !path.starts(with:FileManager.default.temporaryDirectory.resolvingSymlinksInPath().pathComponents) else {
+            throw DockError("iOS 交付的是临时文件，无法确认原位置。")
+        }
+        try Task.checkCancellation()
+        let source = try FolderGrant.open(selected:url,unavailable:false,originals:nil,singleFile:true)
+        let identity = try ShareRoot(files:source)
+        let grant = try FolderGrant.validate(url,singleFile:true)
+        let original = Original(document:self, bookmark:grant.data, identity:identity)
+        _ = try original.confirmed()
+        return original
+    }
+
+    struct Original: Sendable {
+        let document: IncomingDocument
+        let bookmark: Data
+        let identity: ShareRoot
+
+        // 用户可能在确认框停留期间移动或替换了文件。确认时重新打开书签并核对原址和文件身份。
+        func confirmed() throws -> FolderGrant.Selection {
+            try Task.checkCancellation()
+            let saved = try FolderGrant.Selection.restore(["single":bookmark])
+            let files = try FolderGrant.open(selected:saved.url,unavailable:false,originals:nil,singleFile:true)
+            guard saved.singleFile, try ShareRoot(files:files) == identity,
+                  saved.url.resolvingSymlinksInPath().path == document.url.resolvingSymlinksInPath().path else {
+                throw DockError("文件位置或原件已变动，请从来源重新打开。")
+            }
+            return saved
+        }
+    }
+}
+
 struct SharedDocuments: Sendable {
     let root: URL
 
@@ -176,7 +218,7 @@ struct SharedDocuments: Sendable {
 }
 
 // 连接恢复只能访问原目录。系统更换了目录、凭据失效、TLS 或协议出错时要求用户处理。
-struct ShareRoot: Equatable {
+struct ShareRoot: Equatable, Sendable {
     let device: dev_t
     let inode: ino_t
 

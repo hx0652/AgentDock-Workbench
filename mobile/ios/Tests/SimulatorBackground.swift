@@ -6,6 +6,50 @@ import UniformTypeIdentifiers
 
 @MainActor
 enum SimulatorBackground {
+    static func verifyDocumentHandoff(_ phone: Phone) async throws {
+        guard UIApplication.shared.delegate is WorkbenchApp,
+              UIApplication.shared.connectedScenes.contains(where:{ $0.delegate is WorkbenchScene }),
+              !phone.active, !phone.online, !phone.allowEdits, phone.incoming == nil else {
+            throw DockError("invalid scene or initial sharing state")
+        }
+        let key = "simulator.original.name"
+        if CommandLine.arguments.contains("--verify-relaunch") {
+            guard let expected = UserDefaults.standard.string(forKey:key),
+                  phone.singleFile, phone.folder?.lastPathComponent == expected,
+                  !phone.unavailableFolder else { throw DockError("single file bookmark not restored") }
+            return
+        }
+
+        let file = try SharedDocuments.local().root.appendingPathComponent("sample-" + UUID().uuidString + ".txt")
+        try Data("original".utf8).write(to:file,options:.withoutOverwriting)
+        let item = IncomingDocument(url:file,openInPlace:true)
+        let original = try await Task.detached { try item.inspect() }.value
+        let copy = IncomingDocument(url:file,openInPlace:false)
+        phone.receiveDocument(copy)
+        phone.receiveDocument(item)
+        guard phone.incoming?.id == copy.id, !phone.fileMessage.isEmpty, phone.folder == nil else {
+            throw DockError("second handoff replaced a pending decision")
+        }
+        phone.incoming = nil
+        do {
+            try await phone.confirmOriginal(original)
+            throw CancellationError()
+        } catch is DockError {
+            guard phone.folder == nil, UserDefaults.standard.object(forKey:FolderGrant.preference) == nil else {
+                throw DockError("confirmation after cancellation changed saved scope")
+            }
+        }
+        phone.allowEdits = true
+        phone.receiveDocument(item)
+        guard phone.incoming?.id == item.id, phone.folder == nil else { throw DockError("selected without consent") }
+        try await phone.confirmOriginal(original)
+        guard phone.folder?.lastPathComponent == file.lastPathComponent, phone.singleFile,
+              !phone.allowEdits, !phone.online, !phone.active, phone.incoming == nil else {
+            throw DockError("unexpected permissions after selection")
+        }
+        UserDefaults.standard.set(file.lastPathComponent,forKey:key)
+    }
+
     static func verify(_ service: BackgroundSharing) async throws {
         guard #available(iOS 26.0, *) else { throw DockError("iOS 26 simulator required") }
         let pad = FileDropPad(frame:CGRect(x:0,y:0,width:320,height:116))

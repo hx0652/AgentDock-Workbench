@@ -94,6 +94,87 @@ enum RemoteEditChecks {
         print("PASS: in-place single file, private siblings, restricted paths, revision, backup, revocation and substitution")
     }
 
+    static func verifyIncomingOriginal(base: URL) throws {
+        let docs = try SharedDocuments.local().root
+        let fm = FileManager.default
+        let chosen = docs.appendingPathComponent("handoff-" + UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:chosen,withIntermediateDirectories:true)
+        let file = chosen.appendingPathComponent("规则.ini")
+        let sibling = chosen.appendingPathComponent("other.txt")
+        let name = file.lastPathComponent
+        let initial = Data("mode=alpha\n".utf8)
+        try initial.write(to:file,options:.withoutOverwriting)
+        try initial.write(to:sibling,options:.withoutOverwriting)
+        try denied { _ = try IncomingDocument(url:file,openInPlace:false).inspect() }
+        try denied { _ = try IncomingDocument(url:chosen,openInPlace:true).inspect() }
+        try denied { _ = try IncomingDocument(url:URL(string:"https://example.org/item")!,openInPlace:true).inspect() }
+        let temp = base.appendingPathComponent("temporary.txt")
+        try initial.write(to:temp,options:.withoutOverwriting)
+        try denied { _ = try IncomingDocument(url:temp,openInPlace:true).inspect() }
+
+        let incoming = IncomingDocument(url:file,openInPlace:true)
+        let checked = try incoming.inspect()
+        let selected = try checked.confirmed()
+        try require(selected.singleFile && checked.document.id == incoming.id,"lost single document identity")
+        let store = OriginalStore(directory:base.appendingPathComponent("received-originals"))
+        let ro = try FolderGrant.open(selected:selected.url,unavailable:false,originals:nil,singleFile:selected.singleFile)
+        let rw = try FolderGrant.open(selected:selected.url,unavailable:false,originals:store,singleFile:selected.singleFile)
+        func call(_ files: NodeFiles, _ tool: String, _ arguments: Object) throws -> Object {
+            let payload: Object = ["operation":"tool.call","arguments":["tool":tool,"arguments":arguments] as Object]
+            return try NodeProtocol.run(payload,files:files,info:[:])
+        }
+        let items = try call(ro,"ios_list_dir",["path":"."])["entries"] as? [Object]
+        try require(items?.count == 1 && items?.first?["name"] as? String == name,"disclosed a sibling")
+        try denied { _ = try call(rw,"ios_read_file",["path":sibling.lastPathComponent]) }
+        try denied { _ = try call(rw,"ios_write_file",["path":name,"mode":"create","content":"other"]) }
+        let read = try call(ro,"ios_read_file",["path":name])
+        guard let revision = read["source_revision"] as? String else { throw DockError("missing incoming revision") }
+        let patch: Object = ["path":name,"old_text":"alpha","new_text":"beta","source_revision":revision]
+        try denied { _ = try call(ro,"ios_apply_patch",patch) }
+        let result = try call(rw,"ios_apply_patch",patch)
+        try require(result["verified"] as? Bool == true && result["backed_up"] as? Bool == true,"missing verification")
+        try require(try Data(contentsOf:file) == Data("mode=beta\n".utf8),"did not edit original")
+        try require(try Data(contentsOf:sibling) == initial,"edited neighboring file")
+        let copies = try store.entries()
+        try require(copies.count == 1,"missing backup")
+        try require(try Data(contentsOf:copies[0].url) == initial,"incorrect original")
+        try denied { _ = try call(rw,"ios_apply_patch",patch) }
+        // 原子替换后旧的待确认书签，即使仍能解析到同名文件，也不再指向最初打开的文件。
+        do {
+            _ = try checked.confirmed()
+            throw CheckFailure.changedIdentityAccepted
+        } catch is DockError {
+            // 原件身份不同或旧授权已失效。
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            print("Original bookmark no longer resolves after replacement")
+        }
+        print("PASS: document handoff, copy rejection, single original protocol edit, backup, revision and stale selection")
+    }
+
+    private enum CheckFailure: Error { case changedIdentityAccepted }
+
+    static func verifyInbox() throws {
+        let docs = try SharedDocuments.local().root
+        let inbox = docs.appendingPathComponent("Inbox",isDirectory:true)
+        try FileManager.default.createDirectory(at:inbox,withIntermediateDirectories:true)
+        let name = "pending-" + UUID().uuidString + ".txt"
+        let pending = inbox.appendingPathComponent(name)
+        let bytes = Data("pending".utf8)
+        try bytes.write(to:pending,options:.withoutOverwriting)
+        try denied { _ = try IncomingDocument(url:pending,openInPlace:true).inspect() }
+        try denied { _ = try FolderGrant.open(selected:pending,unavailable:false,originals:nil,singleFile:true) }
+        let root = try FolderGrant.open(selected:nil,unavailable:false,originals:nil)
+        let listing = try root.list(".",offset:0)
+        guard let rows = listing["entries"] as? [Object] else { throw DockError("missing Documents listing") }
+        try require(!rows.contains { ($0["name"] as? String)?.lowercased() == "inbox" },"Inbox disclosed")
+        try denied { _ = try root.list("Inbox",offset:0) }
+        try denied { _ = try root.read("inbox/" + name,offset:0,revision:nil,binary:false) }
+        let imported = try SharedDocuments.local().importFile(pending)
+        try require(try Data(contentsOf:imported) == bytes,"explicit copy import failed")
+        _ = try root.read(name,offset:0,revision:nil,binary:false)
+        print("PASS: pending Inbox copies stay private until explicit import")
+    }
+
     static func verifyDocumentAccess(base:URL) throws {
         let fm = FileManager.default
         let folder = base.appendingPathComponent("documents",isDirectory:true)
@@ -169,6 +250,10 @@ enum RemoteEditChecks {
         try verifyDocumentAccess(base:base)
         try verifyDirectSharing(base:base)
         try verifySelectedFile(base:base)
+        try verifyIncomingOriginal(base:base)
+        #if os(iOS)
+        try verifyInbox()
+        #endif
         let shared = base.appendingPathComponent("shared", isDirectory:true)
         let storage = OriginalStore(directory:base.appendingPathComponent("private",isDirectory:true))
         let group = shared.appendingPathComponent("配置", isDirectory:true)
