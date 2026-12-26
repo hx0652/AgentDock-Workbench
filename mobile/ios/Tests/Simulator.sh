@@ -56,7 +56,7 @@ launch)
     data="$(xcrun simctl get_app_container "$device" "$bundle" data)"
     for tick in {1..45}; do
         if [[ -f "$data/tmp/remote-edits-pass" ]]; then break; fi
-        if ! kill -0 "$pid" 2>/dev/null; then echo "Simulator app exited during checks" >&2; exit 1; fi
+        if ! kill -0 "$pid" 2>/dev/null; then echo "Simulator app exited during check $tick/45" >&2; exit 1; fi
         sleep 1
     done
     grep -qx 'PASS' "$data/tmp/remote-edits-pass"
@@ -71,7 +71,7 @@ launch)
     [[ "$pid" =~ ^[0-9]+$ ]]
     for tick in {1..60}; do
         if [[ -f "$data/tmp/mcp-relaunch-pass" ]]; then break; fi
-        if ! kill -0 "$pid" 2>/dev/null; then echo "App stopped during keychain verification" >&2; exit 1; fi
+        if ! kill -0 "$pid" 2>/dev/null; then echo "App stopped during keychain check $tick/60" >&2; exit 1; fi
         sleep 1
     done
     grep -qx 'PASS' "$data/tmp/mcp-relaunch-pass"
