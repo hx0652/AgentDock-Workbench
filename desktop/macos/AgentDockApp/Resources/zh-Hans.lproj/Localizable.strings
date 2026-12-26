@@ -690,6 +690,14 @@
 "Core returned an operation result; this does not imply completion of the tool or task." = "Core 已返回操作结果；不等同工具或任务执行完成。";
 "Operation result needs verification; no automatic retry was made: %@" = "操作结果待核对，未自动重试：%@";
 "Refresh from AgentDock Core" = "从 AgentDock Core 刷新";
+"Open the management center for tasks, history, and resources" = "打开管理中心，查看任务、历史记录和资源";
+"Edit execution mode and approval rules for the current scope" = "设置全局或当前工作区的执行模式与审批规则";
+"Open the AgentDock Workbench menu" = "打开 AgentDock Workbench 菜单";
+"This copy of AgentDock cannot manage background services. Open the installed app at %@." = "当前副本无法管理后台服务，请打开已安装的 %@。";
+"Another copy of AgentDock is running at %@. Quit that copy before updating." = "另一个 AgentDock 副本正在 %@ 运行，请先退出该副本再更新。";
+"The background service %@ is still loaded. No application files have been replaced." = "后台服务 %@ 仍在运行，尚未替换应用文件。";
+"The saved service address is invalid. Check the local service configuration before updating." = "保存的服务地址无效，请先检查本地服务配置再更新。";
+"The menu bar login item requires approval in System Settings." = "菜单栏登录项需要在系统设置中批准。";
 "Management center" = "管理中心";
 "Theme" = "主题";
 "Switch between system, light and dark themes" = "切换系统、浅色与深色主题";

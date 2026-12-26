@@ -3,6 +3,11 @@ name: Fork installers and in-app updates
 on:
   workflow_dispatch:
     inputs:
+      mac_only:
+        description: '只构建 macOS 双架构 Core、通用 App 和 DMG。'
+        required: false
+        default: false
+        type: boolean
       mac_core_run:
         description: '仅重新组装通用 DMG 时，填写本仓库已通过双架构构建的运行编号。留空执行完整打包。'
         required: false
@@ -17,7 +22,7 @@ permissions:
 
 jobs:
   windows:
-    if: inputs.mac_core_run == ''
+    if: inputs.mac_core_run == '' && !inputs.mac_only
     runs-on: windows-latest
     timeout-minutes: 50
     env:
@@ -89,7 +94,7 @@ jobs:
           python-version: '3.12'
       - name: Build and verify native Core
         run: |
-          go test ./internal/selfupdate ./internal/tool/skill ./internal/tool/browser
+          go test ./internal/selfupdate ./internal/updateplatform ./internal/tool/skill ./internal/tool/browser
           python3 packaging/build-unix-release.py --os darwin --arch "${{ matrix.arch }}" --commit "$GITHUB_SHA" --output "$RUNNER_TEMP/native"
       - uses: actions/upload-artifact@v4
         with:
@@ -191,7 +196,7 @@ jobs:
             ${{ runner.temp }}/fork-mac/verification-macos-app.json
           if-no-files-found: error
   linux:
-    if: inputs.mac_core_run == ''
+    if: inputs.mac_core_run == '' && !inputs.mac_only
     strategy:
       fail-fast: false
       matrix:
@@ -232,7 +237,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    if: inputs.mac_core_run == ''
+    if: inputs.mac_core_run == '' && !inputs.mac_only
     needs: linux
     runs-on: ubuntu-24.04
     timeout-minutes: 40

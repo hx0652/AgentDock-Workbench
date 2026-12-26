@@ -6,6 +6,12 @@ if CommandLine.arguments.contains("--unregister-background-services") {
     var failures: [String] = []
     MainActor.assumeIsolated {
         do {
+            try ServiceController().validateAppIdentity()
+        } catch {
+            failures.append(error.localizedDescription)
+            return
+        }
+        do {
             try ServiceController().unregisterManagedBackgroundServicesForUninstall()
         } catch {
             failures.append(error.localizedDescription)

@@ -404,6 +404,9 @@ final class ServiceController: @unchecked Sendable {
         try validateServiceManagementReadiness()
 
         let currentStatus = await status()
+        if currentStatus.autostartEnabled && currentStatus.configuration?.healthURL == nil {
+            throw ValidationError(L10n.text("The saved service address is invalid. Check the local service configuration before updating."))
+        }
         let serviceState = DesktopUpdateServiceState(
             coreEnabled: currentStatus.autostartEnabled,
             tunnelEnabled: tunnelEnabled()
@@ -414,6 +417,10 @@ final class ServiceController: @unchecked Sendable {
         do {
             try setTunnelEnabled(false)
             try await stop()
+            // 不允许在旧 launchd 作业尚未退出时换包，否则 ad hoc 签名会与旧注册不匹配。
+            for label in [Self.coreLabel, Self.tunnelLabel] where isLoaded(label: label) {
+                throw ValidationError(L10n.format("The background service %@ is still loaded. No application files have been replaced.", label))
+            }
             output = try await runInBackground {
                 let result = try runUpdateProcess(
                     executable: self.paths.binary.path,
@@ -592,6 +599,36 @@ final class ServiceController: @unchecked Sendable {
     }
 
     private var serviceDomain: String { "gui/\(getuid())" }
+
+    // 只在已存在正式应用时识别冲突，仍允许用户单独安装到自选位置。
+    static func conflictingInstallation(current: URL, installed: [URL]) -> URL? {
+        let running = current.resolvingSymlinksInPath().standardizedFileURL.path
+        guard let preferred = installed.first else { return nil }
+        return running == preferred.resolvingSymlinksInPath().standardizedFileURL.path ? nil : preferred
+    }
+
+    func validateAppIdentity() throws {
+        let locations = [URL(fileURLWithPath: "/Applications/AgentDock.app"),
+                         paths.home.appendingPathComponent("Applications/AgentDock.app")]
+        let installed = locations.filter {
+            Bundle(url: $0)?.bundleIdentifier == "com.uvwt.agentdock" &&
+            FileManager.default.isExecutableFile(atPath: $0.appendingPathComponent("Contents/MacOS/AgentDock").path)
+        }
+        if let primary = Self.conflictingInstallation(current: paths.appBundle, installed: installed) {
+            throw ValidationError(L10n.format("This copy of AgentDock cannot manage background services. Open the installed app at %@.", primary.path))
+        }
+    }
+
+    @MainActor func validateUpdateOwner() throws {
+        try validateAppIdentity()
+        try validateServiceManagementReadiness()
+        let current = paths.appBundle.resolvingSymlinksInPath().standardizedFileURL.path
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.uvwt.agentdock")
+        for other in running where other.processIdentifier != getpid() && !other.isTerminated {
+            let location = other.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path ?? current
+            throw ValidationError(L10n.format("Another copy of AgentDock is running at %@. Quit that copy before updating.", location))
+        }
+    }
 
     func validatePersistentAppLocation() throws {
         let path = paths.appBundle.resolvingSymlinksInPath().path

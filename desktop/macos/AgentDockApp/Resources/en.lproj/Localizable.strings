@@ -690,6 +690,14 @@
 "Core returned an operation result; this does not imply completion of the tool or task." = "Core returned an operation result; this does not imply completion of the tool or task.";
 "Operation result needs verification; no automatic retry was made: %@" = "Operation result needs verification; no automatic retry was made: %@";
 "Refresh from AgentDock Core" = "Refresh from AgentDock Core";
+"Open the management center for tasks, history, and resources" = "Open the management center for tasks, history, and resources";
+"Edit execution mode and approval rules for the current scope" = "Edit execution mode and approval rules for the current scope";
+"Open the AgentDock Workbench menu" = "Open the AgentDock Workbench menu";
+"This copy of AgentDock cannot manage background services. Open the installed app at %@." = "This copy of AgentDock cannot manage background services. Open the installed app at %@.";
+"Another copy of AgentDock is running at %@. Quit that copy before updating." = "Another copy of AgentDock is running at %@. Quit that copy before updating.";
+"The background service %@ is still loaded. No application files have been replaced." = "The background service %@ is still loaded. No application files have been replaced.";
+"The saved service address is invalid. Check the local service configuration before updating." = "The saved service address is invalid. Check the local service configuration before updating.";
+"The menu bar login item requires approval in System Settings." = "The menu bar login item requires approval in System Settings.";
 "Management center" = "Management center";
 "Theme" = "Theme";
 "Switch between system, light and dark themes" = "Switch between system, light and dark themes";

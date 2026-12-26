@@ -30,6 +30,26 @@ struct DesktopUpdateServiceState: Codable {
         return state
     }
 
+    // 手动换包时仅接受当前用户私有的普通文件。只读同一描述符，避免检查后被换成链接。
+    static func loadForManualRestore(from path: URL) throws -> DesktopUpdateServiceState {
+        let fd = Darwin.open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var metadata = stat()
+        guard fstat(fd, &metadata) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        guard (metadata.st_mode & S_IFMT) == S_IFREG, metadata.st_uid == getuid(),
+              metadata.st_mode & 0o077 == 0, metadata.st_nlink == 1,
+              metadata.st_size > 0, metadata.st_size <= 4096,
+              let data = try file.read(upToCount: 4097), data.count == Int(metadata.st_size) else {
+            throw ValidationError(L10n.text("AgentDock update is missing background service recovery state."))
+        }
+        let state = try JSONDecoder().decode(Self.self, from: data)
+        guard state.schemaVersion == schemaVersion else {
+            throw ValidationError(L10n.text("The AgentDock update service state version is not supported."))
+        }
+        return state
+    }
+
     func write(to path: URL) throws {
         let fileManager = FileManager.default
         let directory = path.deletingLastPathComponent()

@@ -27,7 +27,29 @@ final class MenuLoginAgentController {
         migrateLegacyRegistrationsIfSafe()
     }
 
-    func restoreAfterUpdate() throws {
+    // 暂停不改动登录偏好。等待系统完成注销，避免新旧签名共用同一登记。
+    func suspendForUpdate() async throws {
+        let agent = menuAgent
+        switch agent.status {
+        case .enabled:
+            try await agent.unregister()
+            guard Self.isDetached(agent.status) else {
+                throw ValidationError(L10n.format("The background service %@ is still loaded. No application files have been replaced.", "com.uvwt.agentdock.menu-login"))
+            }
+        case .requiresApproval:
+            throw ValidationError(L10n.text("The menu bar login item requires approval in System Settings."))
+        case .notFound, .notRegistered:
+            return
+        @unknown default:
+            throw ValidationError(L10n.format("Unable to determine background service status for %@.", "com.uvwt.agentdock.menu-login"))
+        }
+    }
+
+    static func isDetached(_ status: SMAppService.Status) -> Bool {
+        status == .notRegistered || status == .notFound
+    }
+
+    func restoreAfterUpdate() async throws {
         guard !isRunningFromTransientVolume else { return }
         initializePreferenceIfNeeded()
         guard defaults.bool(forKey: preferenceKey) else {
@@ -37,16 +59,14 @@ final class MenuLoginAgentController {
         }
 
         try validateBundledAgent()
-        switch menuAgent.status {
-        case .enabled:
-            try menuAgent.unregister()
-            try menuAgent.register()
-        case .requiresApproval:
-            break
-        case .notFound, .notRegistered:
-            try menuAgent.register()
-        @unknown default:
-            try menuAgent.register()
+        try await suspendForUpdate()
+        let agent = menuAgent
+        try agent.register()
+        if agent.status == .requiresApproval {
+            throw ValidationError(L10n.text("The menu bar login item requires approval in System Settings."))
+        }
+        guard agent.status == .enabled else {
+            throw ValidationError(L10n.format("%@ registration completed, but the system did not mark it as runnable.", "com.uvwt.agentdock.menu-login"))
         }
         migrateLegacyRegistrationsIfSafe()
     }

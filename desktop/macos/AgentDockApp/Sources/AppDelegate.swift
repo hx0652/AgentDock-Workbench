@@ -48,6 +48,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             workbenchWindow.present()
             return
         }
+        do {
+            try service.validateAppIdentity()
+        } catch {
+            // 旧副本不得消费正式应用的恢复事务，也不能注册自己的后台项目。
+            NSLog("AgentDock 启动路径冲突：%@", error.localizedDescription)
+            if !launchedInBackground {
+                presentAlert(title: "AgentDock Workbench", message: error.localizedDescription, style: .warning)
+            }
+            NSApp.terminate(nil)
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             await finishLaunchingAfterRecovery()
@@ -106,11 +117,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // 没有 pending result 时，更新协调文件只能是上一次已结束流程留下的临时状态。
             // 正常启动到这里才允许显示托盘；更新接管分支始终保持隐藏。
             setUpdateInProgress(false)
-            configureMenuLoginAgentIfNeeded()
-            DesktopUpdateServiceState.remove(at: service.paths.updateServiceState)
+            let manualRestore = CommandLine.arguments.contains("--restore-update-services")
+            if manualRestore {
+                // 手动换包后仅在明确请求、没有在途事务且有真实状态快照时恢复。
+                // 只能从正式应用通过 LaunchServices 启动，不能让暂存副本接管。
+                do {
+                    setUpdateInProgress(true)
+                    try service.validateUpdateOwner()
+                    try await restoreSavedRegistrations()
+                    setUpdateInProgress(false)
+                } catch {
+                    setUpdateInProgress(false)
+                    NSLog("AgentDock 恢复后台服务失败：%@", error.localizedDescription)
+                    updateProgressWindow.showFailure(error.localizedDescription)
+                    refreshStatus()
+                    return
+                }
+            } else {
+                configureMenuLoginAgentIfNeeded()
+                DesktopUpdateServiceState.remove(at: service.paths.updateServiceState)
+            }
             DesktopUpdateHandoff.remove(at: service.paths.updateHandoff)
             refreshStatus(showWindow: !launchedInBackground)
             Task {
+                guard !manualRestore else { return }
                 do {
                     try service.reconcileTunnelRegistrationFromConfiguration()
                 } catch {
@@ -125,6 +155,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.refreshStatus()
             }
         }
+    }
+
+    private func restoreSavedRegistrations() async throws {
+        let path = service.paths.updateServiceState
+        let state = try DesktopUpdateServiceState.loadForManualRestore(from: path)
+        try service.restoreBackgroundServiceRegistrations(coreEnabled: state.coreEnabled, tunnelEnabled: state.tunnelEnabled)
+        if state.coreEnabled {
+            guard let configuration = ServiceConfiguration.load(from: service.paths.environment),
+                  await service.waitForHealth(configuration: configuration) else {
+                throw ValidationError(L10n.text("AgentDock background service is enabled, but the health check did not pass."))
+            }
+        }
+        if ProcessInfo.processInfo.environment["AGENTDOCK_SKIP_LOGIN_ITEM_CONFIGURATION"] != "1" {
+            try await menuLoginAgent.restoreAfterUpdate()
+        }
+        DesktopUpdateServiceState.remove(at: path)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -266,6 +312,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     case "rolled_back":
                         _ = DesktopUpdateResult.consume(from: service.paths.updateResult)
                         DesktopUpdateServiceState.remove(at: service.paths.updateServiceState)
+                        if let warning = await restoreMenuLoginAgentAfterUpdateCommit() {
+                            warnings.append(warning)
+                        }
                         presentTerminalUpdateFailure(
                             pendingResult: pendingResult,
                             terminalResult: terminalResult,
@@ -412,7 +461,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         do {
-            try menuLoginAgent.restoreAfterUpdate()
+            try await menuLoginAgent.restoreAfterUpdate()
             return nil
         } catch {
             NSLog("AgentDock 更新后菜单栏登录启动恢复失败：%@", error.localizedDescription)
@@ -443,6 +492,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let button = item.button {
                 button.image = NSImage(systemSymbolName: "shippingbox.fill", accessibilityDescription: "AgentDock Workbench")
                 button.image?.isTemplate = true
+                button.toolTip = L10n.text("Open the AgentDock Workbench menu")
+                button.setAccessibilityLabel("AgentDock Workbench")
             }
             statusItem = item
             return
@@ -645,11 +696,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 guard shouldApply else { return }
 
-                _ = try await service.applyUpdate { [weak self] event in
-                    Task { @MainActor in
-                        self?.updateProgressWindow.apply(event)
-                    }
-                }
+                try await applyConfirmedUpdate()
                 await MainActor.run {
                     self.setUpdateInProgress(false)
                     self.refreshStatus()
@@ -671,6 +718,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+    }
+
+    private func applyConfirmedUpdate() async throws {
+        try service.validateUpdateOwner()
+        let manageLogin = ProcessInfo.processInfo.environment["AGENTDOCK_SKIP_LOGIN_ITEM_CONFIGURATION"] != "1"
+        let restoreHere = manageLogin && menuLoginAgent.isEnabled
+        if manageLogin { try await menuLoginAgent.suspendForUpdate() }
+        do {
+            _ = try await service.applyUpdate { [weak self] event in
+                Task { @MainActor in
+                    self?.updateProgressWindow.apply(event)
+                }
+            }
+        } catch {
+            let updateError = error
+            if restoreHere {
+                do { try menuLoginAgent.register() }
+                catch {
+                    throw ValidationError(updateError.localizedDescription + "\n" +
+                        L10n.format("Menu bar launch at sign-in could not be restored: %@", error.localizedDescription))
+                }
+            }
+            throw updateError
+        }
+        // 完成应用接管时旧进程已经退出。只有未换包的旧进程会返回至此。
+        if restoreHere { try menuLoginAgent.register() }
     }
 
     private func confirmUpdate(_ check: DesktopUpdateCheck) -> Bool {

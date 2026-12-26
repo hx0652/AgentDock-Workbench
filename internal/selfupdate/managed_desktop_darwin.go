@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,6 +65,17 @@ func applyManagedDesktopOnlyUpdate(ctx context.Context, request applyRequest) (a
 		return applyResult{}, true, err
 	}
 
+	// App 内置 Core 不在旧式 ~/.local/bin 下。必须在写入事务、替换应用前
+	// 从同一个受管配置中确定健康检查地址，避免把空地址交给仲裁器。
+	serviceStatePath := filepath.Join(root, "update-services.json")
+	serviceState, err := readMacOSUpdateServiceState(serviceStatePath)
+	if err != nil {
+		return applyResult{}, true, err
+	}
+	healthURL, err := macOSUpdateHealthURL(root, serviceState.CoreEnabled)
+	if err != nil {
+		return applyResult{}, true, err
+	}
 	transaction, err := updateengine.NewTransaction("darwin", request.CurrentVersion, request.TargetVersion)
 	if err != nil {
 		return applyResult{}, true, err
@@ -93,20 +105,9 @@ func applyManagedDesktopOnlyUpdate(ctx context.Context, request applyRequest) (a
 		return applyResult{}, true, err
 	}
 
-	serviceStatePath := filepath.Join(root, "update-services.json")
-	serviceState, err := readMacOSUpdateServiceState(serviceStatePath)
-	if err != nil {
-		return applyResult{}, true, err
-	}
 	appPIDs, err := runningMacOSAppPIDs(ctx, request.DesktopTargetPath)
 	if err != nil {
 		return applyResult{}, true, err
-	}
-	var healthURL string
-	if serviceState.CoreEnabled {
-		if candidates := platformHealthCandidates(ctx, request.CurrentPath); len(candidates) > 0 {
-			healthURL = candidates[0]
-		}
 	}
 	transaction.MacOS = &updateengine.MacOSPlan{
 		SourceArbiterPath: arbiterPath,
@@ -212,6 +213,30 @@ func copyKnownGoodMacOSArbiter(ctx context.Context, sourcePath, targetPath strin
 		return fmt.Errorf("copied known-good macOS Arbiter signature is invalid: %w: %s", err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func macOSUpdateHealthURL(root string, enabled bool) (string, error) {
+	if !enabled {
+		return "", nil
+	}
+	host, port := macOSServiceAddress(filepath.Join(root, "agentdock.env"))
+	if port == 0 {
+		return "", errors.New("cannot verify the macOS Core port in agentdock.env before update")
+	}
+	// 与 App 的 healthHost 规则一致。更新验收只允许本机端点。
+	host = strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(host), "["), "]")
+	switch host {
+	case "0.0.0.0":
+		host = "127.0.0.1"
+	case "::":
+		host = "::1"
+	case "localhost":
+	default:
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			return "", errors.New("macOS Core update health check requires a loopback address")
+		}
+	}
+	return localHealthURL(host, port), nil
 }
 
 func readMacOSUpdateServiceState(path string) (macOSUpdateServiceState, error) {

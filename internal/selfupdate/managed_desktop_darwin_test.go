@@ -11,6 +11,34 @@ import (
 	"github.com/uvwt/agentdock/internal/updateengine"
 )
 
+func TestMacOSUpdateHealthURLUsesAppConfiguration(t *testing.T) {
+	root := t.TempDir()
+	if url, err := macOSUpdateHealthURL(root, false); err != nil || url != "" {
+		t.Fatalf("disabled Core must stay disabled: %q %v", url, err)
+	}
+	if _, err := macOSUpdateHealthURL(root, true); err == nil {
+		t.Fatal("accepted missing service configuration")
+	}
+	for _, tc := range []struct{ input, want string }{
+		{"AGENTDOCK_HOST=127.0.0.1\nAGENTDOCK_PORT=8765\n", "http://127.0.0.1:8765/healthz"},
+		{"export AGENTDOCK_HOST='0.0.0.0'\nAGENTDOCK_PORT='19331'", "http://127.0.0.1:19331/healthz"},
+		{"AGENTDOCK_HOST=::\nAGENTDOCK_PORT=29123", "http://[::1]:29123/healthz"},
+		{"AGENTDOCK_HOST=[::1]\nAGENTDOCK_PORT=9500", "http://[::1]:9500/healthz"},
+		{"AGENTDOCK_HOST=localhost\nAGENTDOCK_PORT=9876", "http://localhost:9876/healthz"},
+		{"AGENTDOCK_HOST=example.invalid\nAGENTDOCK_PORT=8765", ""},
+		{"AGENTDOCK_PORT=0", ""},
+		{"AGENTDOCK_PORT=65536", ""},
+	} {
+		if err := os.WriteFile(filepath.Join(root, "agentdock.env"), []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := macOSUpdateHealthURL(root, true)
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Fatalf("%q: got %q, err=%v, want %q", tc.input, got, err, tc.want)
+		}
+	}
+}
+
 func TestManagedDesktopUpdateFallsBackForPreArbiterTarget(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

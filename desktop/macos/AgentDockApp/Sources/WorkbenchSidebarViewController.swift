@@ -82,7 +82,11 @@ final class WorkbenchSidebarViewController: NSViewController, NSOutlineViewDataS
         let actions = WorkbenchUI.stack(.horizontal, spacing: 4)
         actions.addArrangedSubview(WorkbenchUI.button(L10n.text("Collapse all"), target: self, action: #selector(collapseAll)))
         actions.addArrangedSubview(WorkbenchUI.button(L10n.text("History"), target: self, action: #selector(openHistory)))
-        actions.addArrangedSubview(WorkbenchUI.button("＋", target: self, action: #selector(addWorkspace)))
+        let add = WorkbenchUI.button("＋", target: self, action: #selector(addWorkspace))
+        add.toolTip = L10n.text("Register workspace")
+        add.setAccessibilityIdentifier("workbench.sidebar.register")
+        add.setAccessibilityLabel(L10n.text("Register workspace"))
+        actions.addArrangedSubview(add)
         for case let button as NSButton in actions.arrangedSubviews {
             button.controlSize = .small
             button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)

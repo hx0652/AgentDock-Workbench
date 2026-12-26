@@ -133,38 +133,36 @@ final class WorkbenchWindowController: NSWindowController, NSWindowDelegate, NST
         switch itemIdentifier {
         case .refresh:
             item.label = L10n.text("Refresh")
-            item.paletteLabel = L10n.text("Refresh")
             item.toolTip = L10n.text("Refresh from AgentDock Core")
             item.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: L10n.text("Refresh"))
             item.target = self
             item.action = #selector(refreshToolbar(_:))
         case .manager:
             item.label = L10n.text("Management center")
+            item.toolTip = L10n.text("Open the management center for tasks, history, and resources")
             item.image = NSImage(systemSymbolName: "list.bullet.rectangle", accessibilityDescription: L10n.text("Management center"))
             item.target = self
             item.action = #selector(openManager)
         case .policy:
             item.label = L10n.text("Permission settings")
+            item.toolTip = L10n.text("Edit execution mode and approval rules for the current scope")
             item.image = NSImage(systemSymbolName: "slider.horizontal.3", accessibilityDescription: L10n.text("Permission settings"))
             item.target = self
             item.action = #selector(openPolicy)
         case .theme:
             item.label = L10n.text("Theme")
-            item.paletteLabel = L10n.text("Theme")
             item.toolTip = L10n.text("Switch between system, light and dark themes")
             item.image = NSImage(systemSymbolName: "circle.lefthalf.filled", accessibilityDescription: L10n.text("Theme"))
             item.target = self
             item.action = #selector(cycleTheme(_:))
         case .settings:
             item.label = L10n.text("Settings")
-            item.paletteLabel = L10n.text("Settings")
             item.toolTip = L10n.text("Open AgentDock settings")
             item.image = NSImage(systemSymbolName: "gearshape", accessibilityDescription: L10n.text("Settings"))
             item.target = self
             item.action = #selector(openSettings(_:))
         case .permissions:
             item.label = L10n.text("System permissions")
-            item.paletteLabel = L10n.text("System permissions")
             item.toolTip = L10n.text("Check macOS system permissions")
             item.image = NSImage(systemSymbolName: "lock.shield", accessibilityDescription: L10n.text("System permissions"))
             item.target = self
@@ -172,6 +170,7 @@ final class WorkbenchWindowController: NSWindowController, NSWindowDelegate, NST
         default:
             return nil
         }
+        item.paletteLabel = item.label
         return item
     }
 
