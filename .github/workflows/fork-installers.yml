@@ -149,7 +149,10 @@ jobs:
           cert="$(jq -er '.certificate_sha256' packaging/android/release-signing.json)"
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
           "$signer" verify --print-certs "$apk" | tee signer.txt
-          grep -Fx "Signer #1 certificate SHA-256 digest: $cert" signer.txt
+          # 新版 apksigner 将签名者显示为 V3.0 Signer。校验全部证书的唯一完整指纹。
+          fingerprints="$(awk '/certificate SHA-256 digest: / {print $NF}' signer.txt | sort -u)"
+          test "$fingerprints" = "$cert"
+          echo 'Android APK and signing certificate verified'
       - uses: actions/upload-artifact@v4
         with:
           name: upstream-android
