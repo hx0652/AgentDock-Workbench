@@ -72,12 +72,13 @@ struct PickerAnchor: UIViewControllerRepresentable {
 
 @MainActor
 final class LocationTransfer: ObservableObject {
-    static let accepted: [UTType] = [.folder,.fileURL,.data]
+    static let accepted: [UTType] = [.folder,.fileURL,.data,.item]
     @Published private(set) var progress: Progress?
+    @Published private(set) var copying = false
     private var generation = UUID()
 
     func cancel(_ phone: Phone) {
-        guard let progress else { return }
+        guard !copying, let progress else { return }
         generation = UUID()
         progress.cancel()
         self.progress = nil
@@ -85,38 +86,78 @@ final class LocationTransfer: ObservableObject {
         phone.accessNotice = "已取消，原授权不变。"
     }
 
-    func accept(_ providers: [NSItemProvider], phone: Phone) {
-        guard !phone.active, !phone.authorizing else { return }
-        guard providers.count == 1, let provider = providers.first else {
+    // 优先使用真实文件内容的类型。仅有 URL 表示时也必须交给系统原址接口，
+    // 不解析剪贴板字符串、普通 URL 或其他应用自报的路径。
+    static func representation(_ types: [String], copy: Bool) -> String? {
+        if !copy, let folder = types.first(where:{ UTType($0)?.conforms(to:.folder) == true }) { return folder }
+        if let content = types.first(where:{ id in
+            guard let type = UTType(id) else { return false }
+            return type.conforms(to:.data) && !type.conforms(to:.url) && !type.conforms(to:.directory)
+        }) { return content }
+        if !copy { return types.first(where:{ $0 == UTType.fileURL.identifier || $0 == UTType.item.identifier }) }
+        return nil
+    }
+
+    func accept(_ providers: [NSItemProvider], phone: Phone, copy: Bool, source: String) {
+        guard !phone.active, !phone.authorizing, !phone.importing, progress == nil else {
             phone.accessFailed = true
-            phone.accessNotice = "请一次只拖入或粘贴一个位置。"
+            phone.accessNotice = "请先停止共享并等待当前文件操作完成。"
             return
         }
-        let candidates = provider.registeredTypeIdentifiers(fileOptions:.openInPlace)
-        guard let identifier = candidates.first(where:{ id in
-            guard let type = UTType(id) else { return false }
-            return type.conforms(to:.folder) || type.conforms(to:.data)
-        }) else {
+        phone.accessFailed = false
+        guard providers.count == 1, let provider = providers.first else {
             phone.accessFailed = true
-            phone.accessNotice = "来源未提供原址访问。请从「文件」直接拖入原件。只需要副本时，可到「我的文稿」导入。"
+            phone.accessNotice = "\(source)收到 \(providers.count) 项，请一次只提交一项。"
+            return
+        }
+        let candidates = copy ? provider.registeredTypeIdentifiers : provider.registeredTypeIdentifiers(fileOptions:.openInPlace)
+        guard let identifier = Self.representation(candidates,copy:copy) else {
+            phone.accessFailed = true
+            phone.accessNotice = copy ? "\(source)已收到项目，但来源未提供可导入的普通文件。" :
+                "\(source)已收到项目，但来源未开放原址。原授权不变。若只需副本，可主动选择「导入文件」再操作。"
             return
         }
         let id = UUID()
         generation = id
         phone.authorizing = true
-        phone.accessFailed = false
-        phone.accessNotice = "正在等待文件提供方返回原位置…"
+        copying = copy
+        if copy {
+            phone.accessNotice = "\(source)已收到文件，正在导入副本…"
+            // 明确选择导入后才另存，沿用文稿库同名拒绝和读取大小限制。
+            progress = provider.loadFileRepresentation(forTypeIdentifier:identifier) { [self, phone] url, error in
+                let answer: Result<URL,Error> = Result {
+                    if let error { throw error }
+                    guard let url else { throw DockError("来源未返回文件内容。") }
+                    return try SharedDocuments.local().importFile(url)
+                }
+                Task { @MainActor in
+                    guard self.generation == id else { return }
+                    self.progress = nil
+                    self.copying = false
+                    phone.authorizing = false
+                    switch answer {
+                    case .success(let file):
+                        phone.accessNotice = "已另存「\(file.lastPathComponent)」到 AgentDock 文稿。原文件未修改，原授权不变。"
+                    case .failure(let error):
+                        phone.accessFailed = true
+                        phone.accessNotice = "副本导入失败 · " + error.localizedDescription
+                    }
+                }
+            }
+            return
+        }
+        phone.accessNotice = "\(source)已收到项目，正在向文件提供方核实原位置…"
         progress = provider.loadInPlaceFileRepresentation(forTypeIdentifier:identifier) { [weak self, weak phone] url, original, error in
-            // 在提供方释放 URL 之前协调访问并核实持久书签。
             let answer: Result<FolderGrant.Selection,Error> = Result {
                 if let error { throw error }
-                guard let url else { throw DockError("提供方没有返回文件。") }
+                guard let url else { throw DockError("文件提供方没有返回地址。") }
                 return try FolderGrant.transferred(url,inPlace:original)
             }
             Task { @MainActor in
                 guard let self, let phone, self.generation == id else { return }
                 self.progress = nil
                 phone.completeSelection(answer)
+                phone.accessNotice = source + "已收到项目 · " + phone.accessNotice
             }
         }
     }
@@ -126,7 +167,19 @@ struct FileAccessView: View {
     @ObservedObject var phone: Phone
     @StateObject private var picker = AccessPresenter()
     @StateObject private var transfer = LocationTransfer()
-    @State private var targeted = false
+    @State private var copy = false
+
+    private var blocked: String? {
+        if phone.active { return "请先停止共享" }
+        if phone.authorizing || phone.importing { return "正在处理文件…" }
+        return nil
+    }
+
+    private func accept(_ providers: [NSItemProvider], from source: String) {
+        let confirmedCopy = copy
+        copy = false
+        transfer.accept(providers,phone:phone,copy:confirmedCopy,source:source)
+    }
 
     private func start(_ choice: AccessPresenter.Mode) {
         phone.accessNotice = "已请求系统选择器，尚未收到位置。"
@@ -145,45 +198,59 @@ struct FileAccessView: View {
     }
 
     var body: some View {
+        VStack(spacing:8) {
+            VStack(spacing:10) {
+                Picker("拖入和粘贴方式",selection:$copy) {
+                    Text("授权原位置").tag(false)
+                    Text("导入文件").tag(true)
+                }.pickerStyle(.segmented).disabled(blocked != nil)
+                FileDropTarget(blocked:blocked,copy:copy,receive:{ items in
+                    accept(items,from:"拖放")
+                }, report:{ message in
+                    phone.accessFailed = true
+                    phone.accessNotice = message
+                })
+                .frame(height:116)
+                HStack {
+                    Text("在「文件」中拖起一项，切回本页，边框变绿再松手。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer()
+                    PasteButton(supportedContentTypes:LocationTransfer.accepted) { providers in
+                        accept(providers,from:"粘贴")
+                    }.labelStyle(.titleAndIcon).disabled(blocked != nil)
+                }
+                if !phone.accessNotice.isEmpty {
+                    Label(phone.accessNotice,systemImage:phone.accessFailed ? "exclamationmark.triangle" : "info.circle")
+                        .font(.callout).textSelection(.enabled).lineLimit(4)
+                        .frame(maxWidth:.infinity,alignment:.leading)
+                }
+                if transfer.progress != nil && !transfer.copying {
+                    Button("取消本次授权",role:.cancel) { transfer.cancel(phone) }
+                }
+            }
+            .padding(.horizontal,20)
+            .padding(.top,6)
+            options
+        }
+        .background(Color(uiColor:.systemGroupedBackground))
+        .background { PickerAnchor(presenter:picker).allowsHitTesting(false) }
+        .navigationTitle("文件访问权限")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear { transfer.cancel(phone) }
+    }
+
+    private var options: some View {
         Form {
             Section {
                 Label(phone.locationName,systemImage:phone.unavailableFolder ? "exclamationmark.triangle" : (phone.singleFile ? "doc" : "folder"))
                 if phone.active {
                     Label(phone.allowEdits ? "读写共享已开启" : "只读共享已开启",systemImage:"lock.shield")
                 }
-                if phone.authorizing { ProgressView("正在验证位置…") }
-                if let _ = transfer.progress {
-                    Button("取消本次授权", role:.cancel) { transfer.cancel(phone) }
-                }
-                if !phone.accessNotice.isEmpty {
-                    Label(phone.accessNotice,systemImage:phone.accessFailed ? "exclamationmark.triangle" : "info.circle")
-                        .font(.callout).textSelection(.enabled)
-                }
+                if phone.authorizing { ProgressView("正在处理…") }
             } header: { Text("当前共享位置") } footer: {
                 if phone.active { Text("如需更换位置，请先返回「此 iPhone」停止共享。") }
-                else { Text("确认这里显示的是目标名称，再返回「此 iPhone」选择权限并上线。") }
+                else { Text("原址授权需文件提供方支持。手动选「导入文件」仅对下一次拖放或粘贴有效，只保存副本，不会切换共享位置。") }
             }
-            Section {
-                VStack(alignment:.leading, spacing:12) {
-                    Label("从「文件」拖到这里",systemImage:"square.and.arrow.down")
-                        .font(.headline)
-                    Text("长按并拖起原文件或文件夹，另一只手切回本页后松开。也可以先在「文件」中拷贝，再点下方「粘贴」。")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    PasteButton(supportedContentTypes:LocationTransfer.accepted) { providers in
-                        transfer.accept(providers,phone:phone)
-                    }.labelStyle(.titleAndIcon)
-                }
-                .padding(.vertical,8).frame(maxWidth:.infinity, alignment:.leading)
-                .contentShape(Rectangle())
-                .onDrop(of:LocationTransfer.accepted,isTargeted:$targeted) { providers in
-                    guard !phone.authorizing && !phone.active else { return false }
-                    transfer.accept(providers,phone:phone)
-                    return true
-                }
-                .listRowBackground(targeted ? Color.accentColor.opacity(0.15) : Color(uiColor:.secondarySystemGroupedBackground))
-            } header: { Text("不打开选择器") } footer: {
-                Text("仅接受系统交付的原位置。若提供方只给副本，会保留原授权并提示原因。")
-            }.disabled(phone.active || phone.authorizing)
             Section {
                 Button { start(.directory) } label: { Label("授权文件夹",systemImage:"folder.badge.plus") }
                 Button { start(.markedDirectory) } label: { Label("改用勾选模式",systemImage:"checkmark.circle") }
@@ -199,9 +266,5 @@ struct FileAccessView: View {
                 Text("使用本机文稿无需选择器。手动导入只会另存副本。切换位置会忘记之前的授权。其他 App 未公开的私有数据不能通过「文件」访问。")
             }
         }
-        .background { PickerAnchor(presenter:picker).allowsHitTesting(false) }
-        .navigationTitle("文件访问权限")
-        .navigationBarTitleDisplayMode(.inline)
-        .onDisappear { transfer.cancel(phone) }
     }
 }

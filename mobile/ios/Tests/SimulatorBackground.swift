@@ -1,11 +1,32 @@
 #if AGENTDOCK_SIMULATOR_CHECK && targetEnvironment(simulator)
 import Foundation
 import BackgroundTasks
+import UIKit
+import UniformTypeIdentifiers
 
 @MainActor
 enum SimulatorBackground {
     static func verify(_ service: BackgroundSharing) async throws {
         guard #available(iOS 26.0, *) else { throw DockError("iOS 26 simulator required") }
+        let pad = FileDropPad(frame:CGRect(x:0,y:0,width:320,height:116))
+        pad.layoutIfNeeded()
+        guard let drop = pad.interactions.compactMap({ $0 as? UIDropInteraction }).first,
+              drop.delegate === pad, pad.isUserInteractionEnabled,
+              pad.hitTest(CGPoint(x:160,y:58),with:nil) === pad else {
+            throw DockError("native drop view lost its interaction or hit area")
+        }
+        guard let custom = UTType(filenameExtension:"kge",conformingTo:.data) else {
+            throw DockError("system did not supply a type for the file extension")
+        }
+        let types = [UTType.fileURL.identifier,custom.identifier]
+        guard LocationTransfer.representation(types,copy:false) == custom.identifier,
+              LocationTransfer.representation(types,copy:true) == custom.identifier,
+              LocationTransfer.representation([UTType.folder.identifier],copy:false) == UTType.folder.identifier,
+              LocationTransfer.representation([UTType.folder.identifier],copy:true) == nil,
+              LocationTransfer.representation([UTType.fileURL.identifier],copy:true) == nil,
+              LocationTransfer.representation([],copy:false) == nil else {
+            throw DockError("file representation selection failed")
+        }
         guard let bundle = Bundle.main.bundleIdentifier,
               Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String] == [bundle + ".sharing"],
               Bundle.main.object(forInfoDictionaryKey:"UIBackgroundModes") as? [String] == ["processing"],
@@ -37,7 +58,7 @@ enum SimulatorBackground {
         guard service.status == "idle", service.window == nil, !service.running, !service.pending,
               service.notice.isEmpty else { throw DockError("background state retained after stop") }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("scheduler-result")
-        try Data((result + "\n").utf8).write(to:file,options:.atomic)
+        try Data((result + "\n" + "PASS: UIKit drop target hit area, type selection and copy isolation\n").utf8).write(to:file,options:.atomic)
     }
 }
 #endif
