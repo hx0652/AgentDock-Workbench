@@ -8,7 +8,7 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleShortVersionString</key><string>1.1.9</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>MinimumOSVersion</key><string>16.0</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
@@ -20,6 +20,24 @@
     </dict>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+    <key>CFBundleDocumentTypes</key><array>
+        <dict>
+            <key>CFBundleTypeName</key><string>AgentDock Shared Document</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key><array><string>public.data</string><string>io.github.hx0652.agentdock.configuration</string></array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key><array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>io.github.hx0652.agentdock.configuration</string>
+            <key>UTTypeDescription</key><string>Configuration File</string>
+            <key>UTTypeConformsTo</key><array><string>public.plain-text</string></array>
+            <key>UTTypeTagSpecification</key><dict>
+                <key>public.filename-extension</key><array><string>conf</string><string>ini</string><string>cfg</string></array>
+            </dict>
+        </dict>
+    </array>
     <key>UIFileSharingEnabled</key><true/>
     <key>LSSupportsOpeningDocumentsInPlace</key><true/>
     <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict>

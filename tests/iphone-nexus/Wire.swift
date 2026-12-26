@@ -40,6 +40,10 @@ struct Wire {
                 try await running.value
                 throw DockError("node not ready")
             }
+            link.checkLiveness()
+            for _ in 0..<80 where link.isVerifying { try await Task.sleep(for:.milliseconds(50)) }
+            guard !link.isVerifying && files.canWrite == writable else { throw DockError("resume ping failed") }
+            print("PASS live WebSocket resume probe")
             let nodes = try await client.nodes()
             guard let node = nodes.first(where:{ $0.id == pairing.nodeID }), node.online, node.os == "ios",
                   node.capabilities.contains("ios_write_file") == writable else { throw DockError("context mismatch") }

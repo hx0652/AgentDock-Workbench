@@ -1,6 +1,6 @@
 import Foundation
 
-// 每次手动上线建立一个会话。断线、退后台或撤销共享会终止本次会话。
+// 每个连接仅服务于一轮握手。恢复网络时创建新连接，绝不重放旧的工具请求。
 @MainActor
 final class Connection {
     let socket: URLSessionWebSocketTask
@@ -12,6 +12,35 @@ final class Connection {
     private var stopped = false
     private var lastResponse = ContinuousClock.now
     private var failure: Error?
+    private var pingTimeout: Task<Void,Never>?
+    private var pingID = UUID()
+    var hasPendingCalls: Bool { !requests.isEmpty }
+    var isVerifying: Bool { pingTimeout != nil }
+
+    // 应用从系统挂起中回来时，WebSocket 对象可能还在，但服务器已回收连接。
+    func checkLiveness() {
+        guard !stopped else { return }
+        pingTimeout?.cancel()
+        let id = UUID()
+        pingID = id
+        pingTimeout = Task { [weak self] in
+            do { try await Task.sleep(for:.seconds(8)) } catch { return }
+            guard let self, !self.stopped, self.pingID == id else { return }
+            self.failure = URLError(.timedOut)
+            self.stop()
+        }
+        socket.sendPing { [weak self] error in
+            Task { @MainActor in
+                guard let self, !self.stopped, self.pingID == id else { return }
+                self.pingTimeout?.cancel()
+                self.pingTimeout = nil
+                if let error {
+                    self.failure = error
+                    self.stop()
+                } else { self.lastResponse = .now }
+            }
+        }
+    }
 
     init(pairing: Pairing, files: NodeFiles, info: @escaping () -> Object, changed: @escaping (String) -> Void) throws {
         let endpoint = try Endpoint(pairing.origin)
@@ -25,6 +54,8 @@ final class Connection {
     }
 
     func stop() {
+        pingTimeout?.cancel()
+        pingTimeout = nil
         files.revoke()
         stopped = true
         heartbeat?.cancel()
@@ -54,7 +85,7 @@ final class Connection {
         socket.resume()
         let timeout = Task {
             try await Task.sleep(for: .seconds(18))
-            self.failure = DockError("Nexus 握手超时")
+            self.failure = URLError(.timedOut)
             self.stop()
         }
         defer { timeout.cancel() }
@@ -75,7 +106,7 @@ final class Connection {
                     while !Task.isCancelled {
                         try await Task.sleep(for: .milliseconds(ms))
                         if self.lastResponse.duration(to: .now) > .milliseconds(ms * 2 + 5000) {
-                            throw DockError("服务器心跳中断，请检查网络并重新上线")
+                            throw URLError(.networkConnectionLost)
                         }
                         try await self.send(["type":"node.heartbeat"])
                     }

@@ -22,7 +22,7 @@ jobs:
       - name: Test node protocol, iPhone file edits, boundaries and desktop edits
         run: |
           cd mobile/ios
-          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Originals,FileEdits,Bridge,Connection,Desktop,CodexChannel}.swift Tests/Checks.swift Tests/RemoteEdits.swift -o "$RUNNER_TEMP/ios-checks"
+          xcrun --sdk macosx swiftc -swift-version 5 -parse-as-library Sources/{NodeFiles,Originals,FileEdits,Bridge,Connection,Desktop,CodexChannel,SharedDocuments}.swift Tests/Checks.swift Tests/RemoteEdits.swift -o "$RUNNER_TEMP/ios-checks"
           "$RUNNER_TEMP/ios-checks"
       - uses: actions/upload-artifact@v4
         with:
@@ -45,7 +45,7 @@ jobs:
         timeout-minutes: 12
         run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator" boot
       - name: Install, launch and capture the app
-        timeout-minutes: 8
+        timeout-minutes: 12
         run: bash mobile/ios/Tests/Simulator.sh "$RUNNER_TEMP/iphone-simulator" launch
       - uses: actions/upload-artifact@v4
         with:

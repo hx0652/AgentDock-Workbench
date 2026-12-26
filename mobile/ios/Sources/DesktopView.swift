@@ -5,28 +5,35 @@ struct DesktopView: View {
     @State private var address = ""
     @State private var token = ""
     @State private var client: DesktopClient?
+    @State private var savedOrigin = ""
+    @State private var restored = false
+    @State private var needsRefresh = false
+    @State private var forgetRequested = false
     @State private var nodes: [DesktopNode] = []
     @State private var busy = false
     @State private var error = ""
     @State private var refreshTask: Task<Void, Never>?
+    private let key = DesktopKey()
 
     var body: some View {
         NavigationStack {
             Form {
                 if let client {
                     Section {
-                        Text(client.endpoint.url.absoluteString).font(.caption)
-                        Button("刷新设备") { refresh(client) }.disabled(busy)
-                        Button("断开电脑访问", role:.destructive) {
-                            refreshTask?.cancel()
+                        Label(client.endpoint.url.absoluteString,systemImage:"lock.shield")
+                            .font(.callout).textSelection(.enabled)
+                        Button("刷新设备") { refresh(client, saving:false) }
+                        Button("更换地址或令牌") {
                             nodes = []
                             self.client = nil
                             token = ""
                             error = ""
-                        }.disabled(busy)
-                    }
+                        }
+                    } header: { Text("已保存到本机钥匙串") } footer: {
+                        Text("下次打开自动连接。更换地址时请重新输入令牌。")
+                    }.disabled(busy)
                     Section("设备") {
-                        if nodes.isEmpty && !busy { Text("尚无可用设备") }
+                        if nodes.isEmpty && !busy && error.isEmpty { Text("尚无可用设备") }
                         ForEach(nodes) { node in
                             NavigationLink {
                                 RemoteFiles(node:node,client:client)
@@ -40,46 +47,91 @@ struct DesktopView: View {
                         }
                     }
                 } else {
+                    if !savedOrigin.isEmpty {
+                        Section("保留的连接") {
+                            Text(savedOrigin).textSelection(.enabled)
+                            Button("使用已保存的凭据") { restore() }
+                        }.disabled(busy)
+                    }
                     Section {
                         TextField("NexusDock 地址（HTTPS）",text:$address)
                             .keyboardType(.URL).autocorrectionDisabled().textInputAutocapitalization(.never)
+                            .onChange(of:address) { _ in token = "" }
                         SecureField("Nexus MCP Access Token",text:$token)
                             .autocorrectionDisabled().textInputAutocapitalization(.never)
-                        Button("连接并读取设备") {
+                        Button("连接并保存到钥匙串") {
                             do {
                                 let endpoint = try Endpoint(address)
-                                refresh(DesktopClient(endpoint:endpoint,token:token.trimmingCharacters(in:.whitespacesAndNewlines)))
+                                refresh(DesktopClient(endpoint:endpoint,token:token.trimmingCharacters(in:.whitespacesAndNewlines)),saving:true)
                             } catch { self.error = error.localizedDescription }
                         }.disabled(token.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || address.isEmpty)
-                    } header: { Text("远程访问") } footer: {
-                        Text("填写你信任的 NexusDock 根地址和管理页面中的 MCP 访问令牌。它与手机配对码用途不同，仅在前台会话中使用。")
+                    } header: { Text("访问电脑") } footer: {
+                        Text("填写你信任的 NexusDock 根地址和「MCP 接入」中的访问令牌。连接成功后仅保存在此 iPhone 的钥匙串中，令牌不会显示在页面上。")
                     }.disabled(busy)
                 }
-                if busy { ProgressView("读取中…") }
+                if busy { ProgressView("正在读取设备…") }
                 if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                if !savedOrigin.isEmpty {
+                    Button("断开并忘记电脑访问凭据",role:.destructive) { forgetRequested = true }.disabled(busy)
+                }
             }
             .navigationTitle("访问电脑")
-            .onAppear { if address.isEmpty { address = server } }
+            .onAppear {
+                if !restored { restored = true; restore() }
+                else if address.isEmpty { address = server }
+            }
             .onReceive(NotificationCenter.default.publisher(for:UIApplication.didEnterBackgroundNotification)) { _ in
-                refreshTask?.cancel()
-                client = nil
-                token = ""
-                nodes = []
+                needsRefresh = client != nil
+            }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in
+                guard needsRefresh, let current = client else { return }
+                needsRefresh = false
+                if !busy { refresh(current,saving:false) }
+            }
+            .confirmationDialog("忘记这台 iPhone 保存的 MCP 令牌？不会解除手机节点配对。",isPresented:$forgetRequested,titleVisibility:.visible) {
+                Button("忘记凭据",role:.destructive) {
+                    do {
+                        try key.forget()
+                        refreshTask?.cancel()
+                        refreshTask = nil
+                        savedOrigin = ""; client = nil; nodes = []
+                        token = ""; error = ""; needsRefresh = false
+                    } catch { self.error = error.localizedDescription }
+                }
             }
         }
     }
-    private func refresh(_ connection: DesktopClient) {
+
+    private func restore() {
+        do {
+            guard let saved = try key.load() else { address = server; return }
+            address = saved.endpoint.url.absoluteString
+            savedOrigin = address
+            token = ""
+            client = saved
+            refresh(saved,saving:false)
+        } catch { self.error = error.localizedDescription }
+    }
+
+    private func refresh(_ connection: DesktopClient, saving: Bool) {
+        guard !busy else { return }
         busy = true
         error = ""
         refreshTask = Task { @MainActor in
-            defer { busy = false }
+            defer { busy = false; refreshTask = nil }
             do {
                 let result = try await connection.nodes()
                 try Task.checkCancellation()
+                if saving { try key.saveVerified(connection) }
+                savedOrigin = connection.endpoint.url.absoluteString
+                address = savedOrigin
                 nodes = result
                 client = connection
                 token = ""
-            } catch { self.error = error.localizedDescription }
+            } catch {
+                self.error = error.localizedDescription
+                if !nodes.isEmpty { self.error += "\n当前仍显示上次读取的设备列表。" }
+            }
         }
     }
 }
@@ -141,7 +193,7 @@ struct RemoteFiles: View {
                         Button("放弃本次编辑",role:.destructive) { draft = snapshot.text }.disabled(busy)
                     }
                 } header: { Text("UTF-8 · 最多 32 KiB") } footer: {
-                    Text("保存前会再次检查文件版本。退出页面或切到后台会丢弃未提交的草稿。")
+                    Text("保存前会再次检查文件版本。离开编辑页或应用被系统终止时，未提交的草稿会丢失。")
                 }
             } else if !folder.isEmpty {
                 Section(folder) {

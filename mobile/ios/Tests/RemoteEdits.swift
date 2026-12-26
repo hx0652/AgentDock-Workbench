@@ -11,9 +11,37 @@ enum RemoteEditChecks {
         throw DockError("意外允许了被禁止的写入")
     }
 
+    static func verifyDocumentAccess(base:URL) throws {
+        let fm = FileManager.default
+        let folder = base.appendingPathComponent("documents",isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        let docs = SharedDocuments(root:folder)
+        let input = base.appendingPathComponent("手机规则.conf")
+        let original = Data("[General]\r\nsetting = previous\r\n".utf8)
+        try original.write(to:input)
+        let copy = try docs.importFile(input)
+        try require(try Data(contentsOf:copy) == original,"import changed bytes")
+        let exports = try docs.exportedFiles()
+        try require(exports.map(\.lastPathComponent) == ["手机规则.conf"],"export choices")
+        try Data("other".utf8).write(to:input)
+        try denied { _ = try docs.importFile(input) }
+        try require(try Data(contentsOf:copy) == original,"overwrote name collision")
+        let bookmark = try folder.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
+        let resolved = try FolderGrant.resolve(bookmark)
+        let first = try ShareRoot(files:NodeFiles(folder:folder,picked:false))
+        let reopened = try ShareRoot(files:NodeFiles(folder:resolved,picked:false))
+        let different = try ShareRoot(files:NodeFiles(folder:base,picked:false))
+        try require(first == reopened && first != different,"root changed during resume")
+        try require(ShareRoot.isTransportFailure(URLError(.networkConnectionLost)),"network break")
+        try require(!ShareRoot.isTransportFailure(URLError(.serverCertificateUntrusted)),"TLS failure must not retry")
+        try require(!ShareRoot.isTransportFailure(DockError("contract")),"invalid protocol must not retry")
+        print("PASS .conf import/export, collision refusal, scoped folder identity and reconnect policy")
+    }
+
     static func run() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+        try verifyDocumentAccess(base:base)
         let shared = base.appendingPathComponent("shared", isDirectory:true)
         let storage = OriginalStore(directory:base.appendingPathComponent("private",isDirectory:true))
         let group = shared.appendingPathComponent("配置", isDirectory:true)

@@ -65,6 +65,17 @@ launch)
     ps -ww -p "$pid" -o command= | grep -F 'AgentDock.app/AgentDock'
     xcrun simctl io "$device" screenshot --type=png "$output/launch.png"
     test -s "$output/launch.png"
+    xcrun simctl terminate "$device" "$bundle"
+    second="$(xcrun simctl launch "$device" "$bundle" --verify-relaunch)"
+    pid="${second##* }"
+    [[ "$pid" =~ ^[0-9]+$ ]]
+    for tick in {1..60}; do
+        if [[ -f "$data/tmp/mcp-relaunch-pass" ]]; then break; fi
+        if ! kill -0 "$pid" 2>/dev/null; then echo "App stopped during keychain verification" >&2; exit 1; fi
+        sleep 1
+    done
+    grep -qx 'PASS' "$data/tmp/mcp-relaunch-pass"
+    echo "PASS: MCP credentials survived process restart and were explicitly forgotten"
     ;;
 *) echo "未知的模拟器测试步骤" >&2; exit 1 ;;
 esac
