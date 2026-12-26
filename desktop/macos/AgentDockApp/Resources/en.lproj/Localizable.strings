@@ -775,3 +775,6 @@
 "Use the server OAuth discovery flow and complete interactive authorization when requested." = "Use the server OAuth discovery flow and complete interactive authorization when requested.";
 "Read the existing AgentDock bearer credential from a secret store or the AGENTDOCK_MCP_BEARER environment variable; never embed it in prompts or source files." = "Read the existing AgentDock bearer credential from a secret store or the AGENTDOCK_MCP_BEARER environment variable; never embed it in prompts or source files.";
 "No authentication is required for this loopback endpoint." = "No authentication is required for this loopback endpoint.";
+"AgentDock signature verification failed: %@" = "AgentDock signature verification failed: %@";
+"Core cannot safely reclaim its local port. No automatic re-registration was performed." = "Core cannot safely reclaim its local port. No automatic re-registration was performed.";
+"The background service %@ did not start with a new registration. No further automatic rebind will be attempted." = "The background service %@ did not start with a new registration. No further automatic rebind will be attempted.";

@@ -775,3 +775,6 @@
 "Use the server OAuth discovery flow and complete interactive authorization when requested." = "使用服务端 OAuth 发现流程，并在客户端要求时完成交互式授权。";
 "Read the existing AgentDock bearer credential from a secret store or the AGENTDOCK_MCP_BEARER environment variable; never embed it in prompts or source files." = "从密钥存储或 AGENTDOCK_MCP_BEARER 环境变量读取现有 AgentDock Bearer 凭据，不要把凭据写入提示词或源码。";
 "No authentication is required for this loopback endpoint." = "此回环地址不要求认证。";
+"AgentDock signature verification failed: %@" = "AgentDock 签名校验失败：%@";
+"Core cannot safely reclaim its local port. No automatic re-registration was performed." = "Core 无法安全绑定本机端口，已停止自动重绑。";
+"The background service %@ did not start with a new registration. No further automatic rebind will be attempted." = "后台服务 %@ 未能以新登记启动。本次更新不会再次自动重绑。";

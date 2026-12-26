@@ -1,17 +1,19 @@
 import Darwin
 import Foundation
 
-struct DesktopUpdateServiceState: Codable {
+struct DesktopUpdateServiceState: Codable, Equatable {
     static let schemaVersion = 1
 
     let schemaVersion: Int
     let coreEnabled: Bool
     let tunnelEnabled: Bool
+    private(set) var rebindAttempted: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case schemaVersion = "schema_version"
         case coreEnabled = "core_enabled"
         case tunnelEnabled = "tunnel_enabled"
+        case rebindAttempted = "stale_rebind_attempted"
     }
 
     init(coreEnabled: Bool, tunnelEnabled: Bool) {
@@ -34,7 +36,12 @@ struct DesktopUpdateServiceState: Codable {
     static func loadForManualRestore(from path: URL) throws -> DesktopUpdateServiceState {
         let fd = Darwin.open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { Darwin.close(fd) }
+        return try decodePrivateState(fd: fd)
+    }
+
+    private static func decodePrivateState(fd: Int32) throws -> DesktopUpdateServiceState {
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         var metadata = stat()
         guard fstat(fd, &metadata) == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
         guard (metadata.st_mode & S_IFMT) == S_IFREG, metadata.st_uid == getuid(),
@@ -48,6 +55,19 @@ struct DesktopUpdateServiceState: Codable {
             throw ValidationError(L10n.text("The AgentDock update service state version is not supported."))
         }
         return state
+    }
+
+    // 快照随本次更新创建和消费。在注销前原子记录尝试，GUI 异常退出也不允许第二轮。
+    func claimRebind(at path: URL) throws -> Bool {
+        guard rebindAttempted != true else { return false }
+        let fd = Darwin.open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_EXLOCK)
+        guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+        defer { Darwin.close(fd) }
+        guard try Self.decodePrivateState(fd: fd) == self else { return false }
+        var marked = self
+        marked.rebindAttempted = true
+        try marked.write(to: path)
+        return true
     }
 
     func write(to path: URL) throws {

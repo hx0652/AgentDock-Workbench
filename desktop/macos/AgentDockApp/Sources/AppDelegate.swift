@@ -161,6 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let path = service.paths.updateServiceState
         let state = try DesktopUpdateServiceState.loadForManualRestore(from: path)
         try service.restoreBackgroundServiceRegistrations(coreEnabled: state.coreEnabled, tunnelEnabled: state.tunnelEnabled)
+        try await service.rebindStaleAgentsAfterUpdate(state)
         if state.coreEnabled {
             guard let configuration = ServiceConfiguration.load(from: service.paths.environment),
                   await service.waitForHealth(configuration: configuration) else {
@@ -218,6 +219,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     tunnelEnabled: serviceState.tunnelEnabled
                 )
                 if pendingResult.ok {
+                    // 先处理系统已明确标为失效的旧作业，之后仍由 Arbiter 验证目标版本和健康状态。
+                    try await service.rebindStaleAgentsAfterUpdate(serviceState)
                     try DesktopUpdateHandoff(
                         targetVersion: pendingResult.targetVersion,
                         transactionID: pendingResult.transactionID,

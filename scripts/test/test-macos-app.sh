@@ -67,6 +67,7 @@ swiftc \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/UpdateProgressEvent.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/UpdateStatusItemVisibility.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ServicePortValidation.swift" \
+  "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/UpdateAgentRecovery.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/ServiceController.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Sources/InstallerRunner.swift" \
   "$ROOT_DIR/desktop/macos/AgentDockApp/Tests/ServiceControllerValidationTests.swift" \

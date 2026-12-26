@@ -341,6 +341,91 @@ final class ServiceController: @unchecked Sendable {
         return DesktopUpdateRegistrationState(core: coreState, tunnel: tunnelState)
     }
 
+    // 仅在换包后的恢复路径调用。常规启动、手动启停和单纯网络超时不触发。
+    func rebindStaleAgentsAfterUpdate(_ state: DesktopUpdateServiceState) async throws {
+        guard state.rebindAttempted != true,
+              let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              Bundle.main.bundleIdentifier == "com.uvwt.agentdock" else { return }
+        let installed = [URL(fileURLWithPath: "/Applications/AgentDock.app"),
+                         paths.home.appendingPathComponent("Applications/AgentDock.app")]
+        guard installed.contains(where: { $0.standardizedFileURL.path == paths.appBundle.standardizedFileURL.path }),
+              paths.appBundle.resolvingSymlinksInPath().path == paths.appBundle.path else { return }
+
+        var labels: [String] = []
+        if state.coreEnabled && coreService.status == .enabled { labels.append(Self.coreLabel) }
+        if state.tunnelEnabled && tunnelService.status == .enabled { labels.append(Self.tunnelLabel) }
+        guard !labels.isEmpty else { return }
+
+        // 刚登记的作业可能还未启动。仅观察；不因等候超时、进程不存在或 78 单独采取行动。
+        let deadline = Date().addingTimeInterval(10)
+        var observed: [String: UpdateAgentRecovery.Status] = [:]
+        while true {
+            let previous = observed
+            for label in labels {
+                observed[label] = updateAgentStatus(label, version: version)
+            }
+            if (observed == previous && observed.values.allSatisfy({ $0 != .unknown })) || Date() >= deadline { break }
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+        guard observed.values.contains(where: \.isStale) else { return }
+        try await validateUpdateOwner()
+        let signature = try runProcess(executable: "/usr/bin/codesign",
+                                       arguments: ["--verify", "--deep", "--strict", paths.appBundle.path])
+        guard signature.status == 0 else {
+            throw ValidationError(L10n.format("AgentDock signature verification failed: %@", signature.output))
+        }
+        try Task.checkCancellation()
+        var claimed = false
+        for label in labels {
+            guard let before = observed[label], case .stale = before else { continue }
+            let isCore = label == Self.coreLabel
+            let agent = isCore ? coreService : tunnelService
+            let current = updateAgentStatus(label, version: version)
+            guard UpdateAgentRecovery.eligible(before, current, allowed: agent.status == .enabled) else { continue }
+            if isCore {
+                guard let config = ServiceConfiguration.load(from: paths.environment),
+                      Self.canBindServicePort(host: config.healthHost, port: config.port) else {
+                    throw ValidationError(L10n.text("Core cannot safely reclaim its local port. No automatic re-registration was performed."))
+                }
+            }
+            if !claimed {
+                guard try state.claimRebind(at: paths.updateServiceState) else { return }
+                claimed = true
+            }
+            do {
+                try rebindFailedAgent(agent, label: label, before: before, version: version)
+            } catch {
+                if isCore { throw error }
+                // Tunnel 仍按原有规则独立处理，不以外网或隧道状态决定 Core 是否提交。
+                NSLog("AgentDock Tunnel 更新后重绑失败：%@", error.localizedDescription)
+            }
+        }
+    }
+
+    private func updateAgentStatus(_ label: String, version: String) -> UpdateAgentRecovery.Status {
+        guard let description = launchdDescription(label: label) else { return .unknown }
+        return UpdateAgentRecovery.inspect(description, target: "\(serviceDomain)/\(label)", version: version)
+    }
+
+    private func rebindFailedAgent(_ agent: SMAppService, label: String,
+                                   before: UpdateAgentRecovery.Status, version: String) throws {
+        let isCore = label == Self.coreLabel
+        try Task.checkCancellation()
+        guard UpdateAgentRecovery.eligible(before, updateAgentStatus(label, version: version),
+                                           allowed: agent.status == .enabled) else { return }
+        NSLog("AgentDock %@ 启动失败且签名约束已失效，执行本次更新唯一一次重绑", label)
+        try restoreRegistration(service: agent, label: label, displayName: isCore ? "AgentDock Core" : "AgentDock Tunnel")
+        let end = Date().addingTimeInterval(6)
+        repeat {
+            if UpdateAgentRecovery.restored(before, updateAgentStatus(label, version: version)) {
+                NSLog("AgentDock %@ 已使用新的后台登记启动，仍需通过原有健康检查", label)
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.25)
+        } while Date() < end
+        throw ValidationError(L10n.format("The background service %@ did not start with a new registration. No further automatic rebind will be attempted.", label))
+    }
+
     func recoverBackgroundServicesAfterUpdate(coreEnabled: Bool, tunnelEnabled: Bool) async -> [String] {
         // Legacy 更新没有 Arbiter 的 Core health/version gate，因此这里只对 Core 做一次有界等待。
         // Tunnel/public readiness 是外部 soft dependency，只由面板和日志展示，不阻塞更新收尾。
