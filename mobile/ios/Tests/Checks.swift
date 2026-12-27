@@ -104,7 +104,7 @@ enum Checks {
                     "/private/var/mobileX/foo"] {
             precondition(EnhancedRoot.canonical(bad) == nil, "accepted \(bad)")
         }
-        precondition(EnhancedRoot.label("/private/var/mobile") == "全部 App 数据与媒体")
+        precondition(EnhancedRoot.label("/private/var/mobile/Containers") == "App 数据（容器）")
 
         let access = EnhancedAccess(root: root.path,
                                     grant: { _ in false },

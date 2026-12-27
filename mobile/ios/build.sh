@@ -7,6 +7,14 @@ sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
 app="$output/Payload/AgentDock.app"
 mkdir -p "$app"
 cp Info.plist "$app/Info.plist"
+# 可选：为特定证书预置 Bundle ID（如全能签的显式 App ID）。只改 Info.plist，
+# 二进制不含 Bundle ID；同时把后台共享任务标识同步成 < bundle >.sharing。
+bundle_override="${AGENTDOCK_BUNDLE_ID:-}"
+if [[ -n "$bundle_override" ]]; then
+    [[ "$bundle_override" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "非法 Bundle ID: $bundle_override" >&2; exit 1; }
+    plutil -replace CFBundleIdentifier -string "$bundle_override" "$app/Info.plist"
+    plutil -replace BGTaskSchedulerPermittedIdentifiers.0 -string "$bundle_override.sharing" "$app/Info.plist"
+fi
 plutil -lint "$app/Info.plist"
 # WQFiles 沙盒逃逸核心（GPL-3.0-or-later，见 Vendor/WQFiles/README.md）和它的 Objective-C 包装。
 wqobj="$output/obj"
@@ -32,7 +40,8 @@ grep -Eq 'platform +IOS$' "$output/platform.txt"
 grep -Eq 'minos +16\.0$' "$output/platform.txt"
 if codesign -d "$app/AgentDock" 2>/dev/null; then echo "Unexpected signature" >&2; exit 1; fi
 cd "$output"
-zip -q -r AgentDock-Workbench-iPhone-unsigned.ipa Payload
-unzip -t AgentDock-Workbench-iPhone-unsigned.ipa
-shasum -a 256 AgentDock-Workbench-iPhone-unsigned.ipa > AgentDock-Workbench-iPhone-unsigned.ipa.sha256
-cat AgentDock-Workbench-iPhone-unsigned.ipa.sha256
+ipa_name="${AGENTDOCK_IPA_NAME:-AgentDock-Workbench-iPhone-unsigned}"
+zip -q -r "$ipa_name.ipa" Payload
+unzip -t "$ipa_name.ipa"
+shasum -a 256 "$ipa_name.ipa" > "$ipa_name.ipa.sha256"
+cat "$ipa_name.ipa.sha256"

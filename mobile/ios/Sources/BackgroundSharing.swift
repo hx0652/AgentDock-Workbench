@@ -19,14 +19,19 @@ final class BackgroundSharing: ObservableObject {
     var running: Bool { task != nil }
     var pending: Bool { status == "requested" }
 
-    // 每个标识仅注册一次。签名工具改动应用标识时，不能提交与描述不匹配的任务。
+    // 每个标识仅注册一次。优先用与当前 Bundle ID 一致的任务标识；
+    // 全能签等工具改写了 Bundle ID 却没有改 Info.plist 时，仍复用 plist 里
+    // 已登记的 ".sharing" 标识（系统只要求它在 BGTaskSchedulerPermittedIdentifiers 中），
+    // 避免后台共享因为改名而整个不可用。
     func register() {
         guard #available(iOS 26.0, *), !registered,
               let bundle = Bundle.main.bundleIdentifier else { return }
-        let identifier = bundle + ".sharing"
-        guard let permitted = Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String],
-              permitted.contains(identifier) else {
-            notice = "后台任务标识与签名后的应用标识不匹配。请保留原应用标识，或同步调整 Info.plist 中的任务标识。"
+        let permitted = Bundle.main.object(forInfoDictionaryKey:"BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+        let preferred = bundle + ".sharing"
+        let identifier = permitted.contains(preferred) ? preferred
+            : permitted.first(where: { $0.hasSuffix(".sharing") })
+        guard let identifier else {
+            notice = "Info.plist 未登记后台共享任务标识（BGTaskSchedulerPermittedIdentifiers 需包含一个以 .sharing 结尾的标识）。"
             status = "identifier_mismatch"
             return
         }

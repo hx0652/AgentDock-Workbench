@@ -54,8 +54,8 @@ enum EnhancedRoot {
 
     static func label(_ path: String) -> String {
         switch path {
-        case "/private/var/mobile": return "全部 App 数据与媒体"
-        case "/private/var/mobile/Containers": return "App 容器"
+        case "/private/var/mobile": return "mobile 根目录"
+        case "/private/var/mobile/Containers": return "App 数据（容器）"
         case "/private/var/mobile/Media": return "媒体与相册"
         case "/private/var/mobile/Library": return "Library"
         default: return path.replacingOccurrences(of: "/private/var/mobile/", with: "")

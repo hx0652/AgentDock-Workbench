@@ -28,11 +28,12 @@ struct EnhancedAccessView: View {
         let text: String
     }
 
+    // iOS 27.2.1 上两条路线都只能授权 mobile 下的子目录（Containers / Media / Library），
+    // mobile 根目录本身会被 Photos / LocalStorage / worse_query 全部拒绝，所以默认选 Containers。
     private let scopes: [(title: String, path: String, detail: String)] = [
-        ("全部 App 数据与媒体", "/private/var/mobile", "mobile 用户目录：Containers、Media、Library"),
-        ("App 容器", "/private/var/mobile/Containers", "其他 App 的 Documents / Library / tmp"),
+        ("App 数据（容器）", "/private/var/mobile/Containers", "其他 App 的 Documents / Library / tmp、App Group、扩展；默认推荐"),
         ("媒体与相册", "/private/var/mobile/Media", "DCIM、PhotoData、Books、下载"),
-        ("Library", "/private/var/mobile/Library", "iOS 27 部分可读；iOS 15–18 通常被拒绝")
+        ("Library", "/private/var/mobile/Library", "iOS 27 部分可读；iOS 27.2+ 的 Caches/Preferences 可能被拒绝")
     ]
 
     // 没有 App Group 时 worse_query 不可用；hotd0g 在 iOS 18+ 必须有承载文件夹。
@@ -56,10 +57,12 @@ struct EnhancedAccessView: View {
         .navigationBarTitleDisplayMode(.inline)
         .background { PickerAnchor(presenter: picker).allowsHitTesting(false) }
         .task {
-            if selected.isEmpty { selected = phone.enhancedRoot ?? "/private/var/mobile" }
+            if selected.isEmpty { selected = phone.enhancedRoot ?? "/private/var/mobile/Containers" }
             await loadStatus()
-            if status?.worseQueryAvailable == true || status?.carrierState == 2 {
-                await loadApps()
+            // 已有保存的位置时直接重新检测；否则等用户选位置后点「检测访问」，
+            // 避免在没有任何沙盒授权时就去读 LaunchServices 数据库。
+            if phone.enhancedRoot != nil && !selected.isEmpty {
+                runProbe()
             }
         }
     }
@@ -87,7 +90,8 @@ struct EnhancedAccessView: View {
                 }
             }
             if let signatureMismatch {
-                Label("签名里的 application-identifier 是「\(signatureMismatch)」，与安装的 Bundle ID 不一致。hotd0g 连接 Siri 快捷指令服务时会被系统切断（XPC 4097），请在签名工具里用匹配该 Bundle ID 的显式描述文件，或改用 AltStore / SideStore / Impactor 重签。", systemImage: "xmark.octagon.fill")
+                let suggested = signatureMismatch.split(separator: ".", maxSplits: 1).last.map(String.init) ?? ""
+                Label("签名里的 application-identifier 是「\(signatureMismatch)」，与安装的 Bundle ID 不一致，hotd0g 连接 Siri 快捷指令服务时会被系统切断（XPC 4097）。用全能签 / 轻松签时，把签名界面的 Bundle Identifier 填成「\(suggested)」（证书的 App ID）再签；用 AltStore / SideStore / Impactor 则重新签名即可。", systemImage: "xmark.octagon.fill")
                     .font(.callout).foregroundStyle(Color.red)
             }
         } header: {
@@ -161,7 +165,7 @@ struct EnhancedAccessView: View {
                     .font(.callout).foregroundStyle(probe.ok ? Color.green : Color.orange)
                     .textSelection(.enabled)
                 if !probe.ok {
-                    Text("提示：「全部 App 数据与媒体」失败时，可改选「App 容器」或具体 App 容器再检测；仍未通过就看下方诊断日志。")
+                    Text("提示：请确认选的是「App 数据（容器）」「媒体与相册」或「Library」（mobile 根目录本身不会被授权）；「App 数据（容器）」失败时可改选具体 App 容器再检测；仍未通过就看下方诊断日志。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -192,13 +196,15 @@ struct EnhancedAccessView: View {
                     Text("正在读取 LaunchServices 应用列表…")
                 }
             }
-            if let appsError {
+            if probe?.ok != true && apps.isEmpty && !loadingApps {
+                Text("先在上方选择「App 数据（容器）」并点「检测访问」。沙盒授权生效后，这里会自动读取 LaunchServices 应用列表；也可直接共享整个「App 数据（容器）」。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            } else if probe?.ok == true, let appsError {
                 Text(appsError).font(.footnote).foregroundStyle(Color.orange).textSelection(.enabled)
             }
             ForEach(apps.prefix(400), id: \.self) { app in
                 Button {
                     selected = app["path"] ?? ""
-                    probe = nil
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -218,11 +224,11 @@ struct EnhancedAccessView: View {
             } label: {
                 Label("刷新 App 列表", systemImage: "arrow.clockwise")
             }
-            .disabled(phone.active || loadingApps)
+            .disabled(phone.active || loadingApps || (probe?.ok != true && apps.isEmpty))
         } header: {
             Text("App 容器")
         } footer: {
-            Text("列表来自 LaunchServices 数据库，需要沙盒访问已经生效才能读取。若这里报「无法读取 LaunchServices 应用数据库」，请先完成顶部「开始前检查」里的承载文件夹设置，再点刷新。")
+            Text("列表来自 LaunchServices 数据库，需要先成功完成一次「检测访问」（沙盒授权已生效）才能读取。若检测已通过仍报「无法读取 LaunchServices 应用数据库」，点刷新重试；也可以不使用列表，直接共享整个「App 数据（容器）」。")
         }
     }
 

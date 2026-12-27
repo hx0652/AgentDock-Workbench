@@ -108,7 +108,12 @@ final class Phone: ObservableObject {
             }
         }
         if let saved = UserDefaults.standard.string(forKey:Self.enhancedRootKey) {
-            if let canonical = EnhancedRoot.canonical(saved) {
+            if var canonical = EnhancedRoot.canonical(saved) {
+                // 旧版本默认把共享根设成 mobile 根目录；iOS 27.2.1 上两条路线都拒绝根目录授权。
+                if canonical == "/private/var/mobile" {
+                    canonical = "/private/var/mobile/Containers"
+                    UserDefaults.standard.set(canonical, forKey:Self.enhancedRootKey)
+                }
                 enhancedRoot = canonical
                 folder = nil
                 singleFile = false
