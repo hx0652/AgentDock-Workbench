@@ -8,8 +8,20 @@ app="$output/Payload/AgentDock.app"
 mkdir -p "$app"
 cp Info.plist "$app/Info.plist"
 plutil -lint "$app/Info.plist"
+# WQFiles 沙盒逃逸核心（GPL-3.0-or-later，见 Vendor/WQFiles/README.md）和它的 Objective-C 包装。
+wqobj="$output/obj"
+mkdir -p "$wqobj"
+for src in Vendor/WQFiles/WQAccess.m Vendor/WQFiles/WQHotdog.m Vendor/WQFiles/WQLaunchServices.m \
+           Vendor/WQFiles/WQLocalization.m Vendor/WQFiles/WQCore.m WQ/AgentDockWQ.m; do
+    xcrun --sdk iphoneos clang -arch arm64 -miphoneos-version-min=16.0 -isysroot "$sdk" \
+        -fobjc-arc -fmodules -fmodules-cache-path="$output/modules/ios" -O \
+        -I Vendor/WQFiles -I WQ -c "$src" -o "$wqobj/$(basename "$src" .m).o"
+done
 xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -target arm64-apple-ios16.0 \
-    -sdk "$sdk" -O -module-name AgentDock -Xlinker -no_adhoc_codesign Sources/*.swift -o "$app/AgentDock"
+    -sdk "$sdk" -O -module-name AgentDock -import-objc-header Bridging-Header.h \
+    -Xcc -I"$PWD/WQ" -Xcc -I"$PWD/Vendor/WQFiles" \
+    -Xlinker -no_adhoc_codesign Sources/*.swift "$wqobj"/*.o \
+    -framework UIKit -framework Foundation -framework Security -o "$app/AgentDock"
 for scale in 2 3; do
     side=$((60*scale))
     sips -z "$side" "$side" ../../docs/assets/agentdock-logo.png --out "$app/AppIcon60x60@${scale}x.png"

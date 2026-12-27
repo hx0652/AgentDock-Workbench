@@ -25,12 +25,51 @@ func digest(_ bytes: Data) -> String {
     "sha256:" + SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
 }
 
+// WQFiles 沙盒逃逸（worse_query / hotd0g）授予的共享根。
+// grant 在系统以 EPERM/EACCES 拒绝时按绝对路径申请沙盒扩展；
+// apps 返回 LaunchServices 数据库里的 App / 扩展容器。
+struct EnhancedAccess: @unchecked Sendable {
+    let root: String
+    let grant: @Sendable (String) -> Bool
+    let route: @Sendable () -> String
+    let apps: @Sendable () -> [[String: Any]]
+}
+
+// 只允许 WQFiles 能到达的 mobile 树；拒绝越界、相对路径和 ..
+enum EnhancedRoot {
+    static let prefixes = ["/private/var/mobile", "/private/var/mobile/Containers",
+                           "/private/var/mobile/Media", "/private/var/mobile/Library"]
+
+    static func canonical(_ path: String) -> String? {
+        var p = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !p.isEmpty, p.utf8.count <= 1024, !p.contains("\0") else { return nil }
+        if p.hasPrefix("/var/") { p = "/private" + p }
+        let parts = p.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard parts.count >= 3, parts[0] == "private", parts[1] == "var", parts[2] == "mobile",
+              parts.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        let canonical = "/" + parts.joined(separator: "/")
+        guard prefixes.contains(where: { canonical == $0 || canonical.hasPrefix($0 + "/") }) else { return nil }
+        return canonical
+    }
+
+    static func label(_ path: String) -> String {
+        switch path {
+        case "/private/var/mobile": return "全部 App 数据与媒体"
+        case "/private/var/mobile/Containers": return "App 容器"
+        case "/private/var/mobile/Media": return "媒体与相册"
+        case "/private/var/mobile/Library": return "Library"
+        default: return path.replacingOccurrences(of: "/private/var/mobile/", with: "")
+        }
+    }
+}
+
 // 一次共享固定在同一目录描述符。即使目录被替换，也不跟随符号链接。
 final class NodeFiles: @unchecked Sendable {
     let root: Int32
     let folder: URL
     let singleFile: Bool
     let originals: OriginalStore?
+    let enhanced: EnhancedAccess?
     let writeLock = NSLock()
     private let accessLock = NSLock()
     private var revoked = false
@@ -59,6 +98,7 @@ final class NodeFiles: @unchecked Sendable {
         self.singleFile = singleFile
         self.folder = folder
         self.originals = writable
+        self.enhanced = nil
         guard folder.isFileURL else { throw DockError("请选择可读取的位置") }
         let location = try Self.documentLocation(folder)
         guard !location.inbox else { throw DockError("系统收件箱中的文件是临时副本，不能共享原件。") }
@@ -84,6 +124,80 @@ final class NodeFiles: @unchecked Sendable {
         }
         root = fd
         scope = picked ? folder : nil
+    }
+
+    // WQFiles 增强根：先用沙盒逃逸为根目录申请扩展，再固定目录描述符。
+    // 后续每个被拒绝的 openat 都会按绝对路径重试申请（见 openComponent）。
+    init(enhanced: EnhancedAccess, writable: OriginalStore? = nil) throws {
+        guard let canonical = EnhancedRoot.canonical(enhanced.root) else {
+            throw DockError("WQFiles 增强位置必须是 /private/var/mobile 下的目录")
+        }
+        self.singleFile = false
+        self.folder = URL(fileURLWithPath: canonical, isDirectory: true)
+        self.originals = writable
+        self.enhanced = enhanced
+        self.isLocalDocuments = false
+        self.scope = nil
+        var fd = Self.openEnhancedDirectory(canonical, grant: enhanced.grant)
+        if fd < 0, errno == EPERM || errno == EACCES {
+            fd = Self.openEnhancedDirectory(canonical, grant: enhanced.grant)
+        }
+        guard fd >= 0 else { throw Self.failure("WQFiles 无法打开「\(EnhancedRoot.label(canonical))」") }
+        root = fd
+    }
+
+    private static func openEnhancedDirectory(_ path: String, grant: (String) -> Bool) -> Int32 {
+        var fd = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        if fd < 0, errno == EPERM || errno == EACCES, grant(path) {
+            fd = Darwin.open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        }
+        return fd
+    }
+
+#if AGENTDOCK_HOST_CHECKS
+    // 仅主机检查使用：在临时目录上验证增强位置的协议与写入逻辑，
+    // 不要求真实的 /private/var/mobile，也不会申请任何系统扩展。
+    init(enhancedTestFolder: URL, access: EnhancedAccess, writable: OriginalStore? = nil) throws {
+        self.singleFile = false
+        self.folder = enhancedTestFolder
+        self.originals = writable
+        self.enhanced = access
+        self.isLocalDocuments = false
+        self.scope = nil
+        let fd = Darwin.open(enhancedTestFolder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard fd >= 0 else { throw Self.failure("无法打开测试位置") }
+        root = fd
+    }
+#endif
+
+    // 相对路径对应的绝对路径；提升权限与容器目录授权都只围绕这个真实路径。
+    private func absolute(_ relative: String) -> String {
+        if relative.isEmpty || relative == "." { return folder.path }
+        return folder.path + "/" + relative
+    }
+
+    func ensureGranted(_ relative: String) {
+        guard let enhanced else { return }
+        _ = enhanced.grant(absolute(relative))
+        _ = enhanced.grant(absolute((relative as NSString).deletingLastPathComponent))
+    }
+
+    // 打开一级路径。沙盒以 EPERM/EACCES 拒绝时，先申请该目录/文件自身的扩展，
+    // 再尝试它的父目录（worse_query 的写入要求父目录自身的扩展）。
+    private func openComponent(_ dirfd: Int32, part: String, flags: Int32, relative: String) -> Int32 {
+        var next = openat(dirfd, part, flags)
+        guard next < 0, let enhanced, errno == EPERM || errno == EACCES else { return next }
+        let original = errno
+        if enhanced.grant(absolute(relative)) {
+            next = openat(dirfd, part, flags)
+            if next >= 0 { return next }
+        }
+        if enhanced.grant(absolute((relative as NSString).deletingLastPathComponent)) {
+            next = openat(dirfd, part, flags)
+            if next >= 0 { return next }
+        }
+        errno = original
+        return -1
     }
 
     deinit {
@@ -145,7 +259,8 @@ final class NodeFiles: @unchecked Sendable {
         for (i, part) in parts.enumerated() {
             let isDir = directory || i < parts.count - 1
             let flags = O_CLOEXEC | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (isDir ? O_DIRECTORY : 0)
-            let next = openat(fd, part, flags)
+            let relative = parts.prefix(i + 1).joined(separator: "/")
+            let next = openComponent(fd, part: part, flags: flags, relative: relative)
             if next < 0 {
                 let error = Self.failure("无法打开路径")
                 Darwin.close(fd)

@@ -20,10 +20,20 @@ build)
     plutil -insert keychain-access-groups -json '[]' "$entitlements"
     plutil -insert keychain-access-groups.0 -string "SIMULATOR1.$bundle" "$entitlements"
     plutil -lint "$entitlements"
+    wqobj="$output/obj"
+    mkdir -p "$wqobj"
+    for src in Vendor/WQFiles/WQAccess.m Vendor/WQFiles/WQHotdog.m Vendor/WQFiles/WQLaunchServices.m \
+               Vendor/WQFiles/WQLocalization.m Vendor/WQFiles/WQCore.m WQ/AgentDockWQ.m; do
+        xcrun --sdk iphonesimulator clang -target "$arch-apple-ios16.0-simulator" -isysroot "$sdk" \
+            -fobjc-arc -fmodules -fmodules-cache-path="$output/modules/simulator" -O \
+            -I Vendor/WQFiles -I WQ -c "$src" -o "$wqobj/$(basename "$src" .m).o"
+    done
     xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -target "$arch-apple-ios16.0-simulator" \
-        -sdk "$sdk" -module-name AgentDock -D AGENTDOCK_SIMULATOR_CHECK \
+        -sdk "$sdk" -module-name AgentDock -D AGENTDOCK_SIMULATOR_CHECK -import-objc-header Bridging-Header.h \
+        -Xcc -I"$PWD/WQ" -Xcc -I"$PWD/Vendor/WQFiles" \
         -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$entitlements" \
-        Sources/*.swift Tests/SimulatorKeychain.swift Tests/SimulatorBackground.swift Tests/RemoteEdits.swift -o "$app/AgentDock"
+        Sources/*.swift Tests/SimulatorKeychain.swift Tests/SimulatorBackground.swift Tests/RemoteEdits.swift \
+        "$wqobj"/*.o -framework UIKit -framework Foundation -framework Security -o "$app/AgentDock"
     codesign --force --sign - "$app"
     ;;
 boot)

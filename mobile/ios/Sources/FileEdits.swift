@@ -98,6 +98,11 @@ extension NodeFiles {
         let dir = try openRelative(parent, directory: true)
         defer { Darwin.close(dir) }
         let url = parts.reduce(folder) { $0.appendingPathComponent($1, isDirectory: false) }
+        // WQFiles 增强位置：写前先申请父目录与目标文件的沙盒扩展。
+        if enhanced != nil {
+            ensureGranted(parent == "." ? leaf : parent + "/" + leaf)
+            ensureGranted(parent)
+        }
         try verifyTarget(dir, leaf: leaf, expected: change.expected)
         let coordinator = NSFileCoordinator(filePresenter: nil)
         var coordinationError: NSError?
@@ -142,8 +147,12 @@ extension NodeFiles {
         guard Self.revision(st) == expected else { throw DockError("文件版本已变化，请重新读取并核对") }
     }
 
-    private func snapshot(_ dir: Int32, _ leaf: String) throws -> (Data, stat) {
-        let fd = openat(dir, leaf, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    private func snapshot(_ dir: Int32, _ leaf: String, _ path: String) throws -> (Data, stat) {
+        var fd = openat(dir, leaf, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        if fd < 0, enhanced != nil, errno == EPERM || errno == EACCES {
+            ensureGranted(path)
+            fd = openat(dir, leaf, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+        }
         guard fd >= 0 else { throw Self.failure("无法读取待核对文件") }
         defer { Darwin.close(fd) }
         return try snapshotOpened(fd)
@@ -174,14 +183,19 @@ extension NodeFiles {
         var before: Data?
         var mode: mode_t = 0o600
         if let expected = change.expected {
-            let (bytes, st) = try snapshot(dir, leaf)
+            let (bytes, st) = try snapshot(dir, leaf, path)
             guard Self.revision(st) == expected else { throw DockError("原文件已变动") }
             before = bytes
             mode = st.st_mode & 0o777
         }
         let next = try change.edited(before)
         let temporary = ".agentdock-" + UUID().uuidString
-        let fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        var fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
+            ensureGranted(parent)
+            _ = enhanced.grant(folder.appendingPathComponent(parent, isDirectory: true).path)
+            fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        }
         guard fd >= 0 else { throw Self.failure("无法创建临时文件") }
         defer { Darwin.close(fd) }
         do {
@@ -205,9 +219,20 @@ extension NodeFiles {
             }
             try commit {
                 // 新建使用独占改名，绝不覆盖并发创建的文件。更新始终使用同一目录内的原子替换。
-                let status = before == nil
-                    ? renameatx_np(dir, temporary, dir, leaf, UInt32(RENAME_EXCL))
-                    : renameat(dir, temporary, dir, leaf)
+                var status: Int32
+                if before == nil {
+                    status = renameatx_np(dir, temporary, dir, leaf, UInt32(RENAME_EXCL))
+                } else {
+                    status = renameat(dir, temporary, dir, leaf)
+                }
+                if status != 0, let enhanced, errno == EPERM || errno == EACCES {
+                    // WQFiles 增强位置：改名被拒绝时再申请目标目录，然后只重试一次。
+                    ensureGranted(parent)
+                    _ = enhanced.grant(folder.appendingPathComponent(parent, isDirectory: true).path)
+                    status = before == nil
+                        ? renameatx_np(dir, temporary, dir, leaf, UInt32(RENAME_EXCL))
+                        : renameat(dir, temporary, dir, leaf)
+                }
                 guard status == 0 else { throw Self.failure("无法提交修改") }
             }
         } catch {
@@ -221,7 +246,7 @@ extension NodeFiles {
             throw error
         }
         do {
-            let (saved, st) = try snapshot(dir, leaf)
+            let (saved, st) = try snapshot(dir, leaf, path)
             guard saved == next else { throw DockError("回读内容不一致") }
             return ["path":path, "source_revision":Self.revision(st), "size_bytes":saved.count,
                     "created":before == nil, "backed_up":before != nil, "verified":true, "sha256":digest(saved)]

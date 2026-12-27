@@ -45,11 +45,14 @@ final class Phone: ObservableObject {
     @Published var name = "iPhone"
     @Published var code = ""
     @Published private(set) var folder: URL?
+    @Published private(set) var enhancedRoot: String?
     @Published private(set) var singleFile = false
+    static let enhancedRootKey = "AgentDock.iOS.EnhancedRoot"
     @Published var authorizing = false
     @Published var accessNotice = ""
     @Published var accessFailed = false
     var locationName: String {
+        if let enhancedRoot { return "WQFiles · " + EnhancedRoot.label(enhancedRoot) }
         if unavailableFolder { return "上次的授权不可用" }
         if singleFile, let folder { return "原文件 · " + folder.lastPathComponent }
         return folder?.lastPathComponent ?? "我的 iPhone → AgentDock"
@@ -104,6 +107,16 @@ final class Phone: ObservableObject {
                 message = "请在「文件访问权限」中重新授权或改用本机文稿。\n" + error.localizedDescription
             }
         }
+        if let saved = UserDefaults.standard.string(forKey:Self.enhancedRootKey) {
+            if let canonical = EnhancedRoot.canonical(saved) {
+                enhancedRoot = canonical
+                folder = nil
+                singleFile = false
+                unavailableFolder = false
+            } else {
+                UserDefaults.standard.removeObject(forKey:Self.enhancedRootKey)
+            }
+        }
     }
     func pair() async {
         guard !pending, pairing == nil, keychainReady else { return }
@@ -151,6 +164,8 @@ final class Phone: ObservableObject {
                 return
             }
             UserDefaults.standard.set(selection.storedValue,forKey:FolderGrant.preference)
+            UserDefaults.standard.removeObject(forKey:Self.enhancedRootKey)
+            enhancedRoot = nil
             rootID = verifiedRoot
             folder = selection.url
             singleFile = selection.singleFile
@@ -166,9 +181,62 @@ final class Phone: ObservableObject {
         }
     }
 
+    // WQFiles 增强位置：先验证确实能列出目录，再替换共享位置。
+    // 位置与权限都不在对话里猜测；每次上线前由用户在此确认。
+    func useEnhanced(root: String) {
+        guard !active, !authorizing else {
+            accessFailed = true
+            accessNotice = "请先停止当前共享并等待文件操作完成。"
+            return
+        }
+        guard let canonical = EnhancedRoot.canonical(root) else {
+            accessFailed = true
+            accessNotice = "WQFiles 只能选择 /private/var/mobile 下的位置。"
+            return
+        }
+        authorizing = true
+        accessFailed = false
+        accessNotice = "正在通过 WQFiles 验证「\(EnhancedRoot.label(canonical))」…"
+        Task {
+            let probe = await Task.detached(priority:.userInitiated) { WQSandbox.probe(canonical) }.value
+            authorizing = false
+            guard !active else {
+                accessFailed = true
+                accessNotice = "验证期间已开始共享，位置未更改。请停止后重试。"
+                return
+            }
+            guard probe.ok else {
+                accessFailed = true
+                accessNotice = "无法访问「\(EnhancedRoot.label(canonical))」· " + probe.message
+                return
+            }
+            UserDefaults.standard.set(canonical,forKey:Self.enhancedRootKey)
+            UserDefaults.standard.removeObject(forKey:FolderGrant.preference)
+            rootID = nil
+            enhancedRoot = canonical
+            folder = nil
+            singleFile = false
+            unavailableFolder = false
+            allowEdits = false
+            message = "已选中 WQFiles 位置「\(locationName)」，请选择权限并上线。"
+            accessFailed = false
+            accessNotice = message
+        }
+    }
+
+    func clearEnhanced() {
+        guard !active else { return }
+        UserDefaults.standard.removeObject(forKey:Self.enhancedRootKey)
+        enhancedRoot = nil
+        message = "已退出 WQFiles 增强位置。"
+        accessNotice = message
+    }
+
     func useDocuments() {
         guard !active else { return }
         UserDefaults.standard.removeObject(forKey:FolderGrant.preference)
+        UserDefaults.standard.removeObject(forKey:Self.enhancedRootKey)
+        enhancedRoot = nil
         rootID = nil
         folder = nil
         singleFile = false
@@ -314,13 +382,22 @@ final class Phone: ObservableObject {
         do {
             let writable = allowEdits
             let originals = writable ? try OriginalStore.local() : nil
-            let files = try FolderGrant.open(selected:folder, unavailable:unavailableFolder, originals:originals, singleFile:singleFile)
+            let files: NodeFiles
+            if let enhancedRoot {
+                let access = EnhancedAccess(root: enhancedRoot,
+                                            grant: { WQSandbox.grant($0) },
+                                            route: { WQSandbox.routeDescription() },
+                                            apps: { WQSandbox.installedApps() })
+                files = try NodeFiles(enhanced: access, writable: originals)
+            } else {
+                files = try FolderGrant.open(selected:folder, unavailable:unavailableFolder, originals:originals, singleFile:singleFile)
+            }
             let currentRoot = try ShareRoot(files:files)
             if let rootID, rootID != currentRoot {
                 throw DockError("原共享位置已更换，请检查后手动上线。")
             }
             rootID = currentRoot
-            let selection = singleFile ? "selected_file" : (folder != nil ? "selected_folder" : "app_documents")
+            let selection = singleFile ? "selected_file" : (folder != nil ? "selected_folder" : (enhancedRoot != nil ? "wqfiles" : "app_documents"))
             let bridge = try Connection(pairing: pairing, files: files, info: { [weak self] in
                 let device = UIDevice.current
                 var data: Object = ["device":device.model, "os":device.systemName,"os_version":device.systemVersion,
@@ -331,6 +408,10 @@ final class Phone: ObservableObject {
                 if let self {
                     data["in_background"] = self.wasBackgrounded
                     data["background_status"] = self.background.status
+                    if let root = self.enhancedRoot {
+                        data["enhanced_access"] = ["provider": "WQFiles", "root": root,
+                                                   "route": WQSandbox.routeDescription()] as Object
+                    }
                     if let plan = self.background.window {
                         data["background_remaining_seconds"] = plan.remaining(at:.now)
                         data["background_probes_confirmed"] = plan.confirmed
@@ -483,6 +564,15 @@ struct ShareView: View {
                     }
                 } footer: {
                     Text("普通共享可能在后台暂停，恢复时会核对原位置和连接。停止共享或退出进程后需重新上线。")
+                }
+                Section {
+                    NavigationLink {
+                        EnhancedAccessView(phone:phone)
+                    } label: {
+                        Label("WQFiles 增强文件访问", systemImage:"wrench.and.screwdriver")
+                    }
+                } header: { Text("探索模式 · 实验性") } footer: {
+                    Text("通过 WQFiles 的 worse_query / hotd0g 沙盒逃逸访问其他 App 的容器，无需越狱。仅在本人设备上使用；Keychain、TCC 隐私数据与实时健康数据不可访问。")
                 }
                 Section {
                     NavigationLink {

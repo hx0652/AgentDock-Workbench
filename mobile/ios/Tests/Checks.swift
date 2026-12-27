@@ -80,7 +80,84 @@ enum Checks {
         precondition(eventPage.text == "Hello" && eventPage.next == 2 && !eventPage.incomplete)
         try rejects { _ = try EventPage(eventData,run:"other",session:"s",cursor:0) }
         try rejects { _ = try PermissionItem(["status":"pending","session_id":"different"],session:"s") }
+        try enhancedChecks(folder: folder, fm: fm)
         print("PASS: Codex profile, event identity, permission isolation")
         print("PASS: endpoint, hello, context, unavailable operations, links, offsets, revisions, UTF-8, binary, patch boundaries")
+        print("PASS: WQFiles enhanced scope, app listing, gated tool and edits")
+    }
+
+    // 增强位置：用临时目录和假的 grant 闭包验证协议层；真实沙盒扩展只在设备上生效。
+    static func enhancedChecks(folder: URL, fm: FileManager) throws {
+        func appending(_ base: URL, _ parts: [String]) -> URL {
+            parts.reduce(base) { $0.appendingPathComponent($1, isDirectory: true) }
+        }
+        let root = folder.appendingPathComponent("wq-root")
+        let container = appending(root, ["Containers", "Data", "Application", "ABC"])
+        try fm.createDirectory(at: container, withIntermediateDirectories: true)
+        try Data("cfg-v1".utf8).write(to: container.appendingPathComponent("config.plist"))
+
+        precondition(EnhancedRoot.canonical("/var/mobile/Containers/Data/Application/ABC")
+                     == "/private/var/mobile/Containers/Data/Application/ABC")
+        precondition(EnhancedRoot.canonical("/private/var/mobile") == "/private/var/mobile")
+        for bad in ["", "/private/var/mobile/../etc", "/private/var/mobile/Library/../../db",
+                    "/private/var/containers/Bundle/Application/X", "/Applications", "relative/path",
+                    "/private/var/mobileX/foo"] {
+            precondition(EnhancedRoot.canonical(bad) == nil, "accepted \(bad)")
+        }
+        precondition(EnhancedRoot.label("/private/var/mobile") == "全部 App 数据与媒体")
+
+        let access = EnhancedAccess(root: root.path,
+                                    grant: { _ in false },
+                                    route: { "test-route" },
+                                    apps: { [["bundle_id": "com.example.demo", "name": "Demo", "kind": "app", "path": container.path]] })
+        let files = try NodeFiles(enhancedTestFolder: root, access: access)
+
+        let hello = try NodeProtocol.hello(device: "ios-enhanced", enhanced: true)
+        let descriptor = hello["hello"] as! Object
+        let capabilities = descriptor["capabilities"] as? [String] ?? []
+        precondition(capabilities.contains("ios_list_apps"))
+        precondition((descriptor["tools"] as? [Object])?.contains(where: { $0["name"] as? String == "ios_list_apps" }) == true)
+        // 普通共享的 tool 清单保持不变，也不能调用增强工具。
+        let plain = try NodeProtocol.hello(device: "ios-plain")
+        precondition((plain["hello"] as? Object)?["capabilities"] as? [String]
+                     == ["agentdock_context","ios_device_info","ios_list_dir","ios_read_file"])
+        let plainFiles = try NodeFiles(folder: folder, picked: false)
+        do {
+            _ = try NodeProtocol.run(["operation":"tool.call","arguments":["tool":"ios_list_apps","arguments":Object()] as Object],
+                                     files: plainFiles, info: [:])
+            throw DockError("普通共享不应允许 ios_list_apps")
+        } catch is DockError {}
+
+        let apps = try NodeProtocol.run(["operation":"tool.call","arguments":["tool":"ios_list_apps","arguments":Object()] as Object],
+                                        files: files, info: [:])
+        let rows = apps["apps"] as! [Object]
+        precondition(rows.count == 1 && rows[0]["bundle_id"] as? String == "com.example.demo"
+                     && rows[0]["path"] as? String == "Containers/Data/Application/ABC")
+
+        let info = try NodeProtocol.run(["operation":"tool.call","arguments":["tool":"ios_device_info","arguments":Object()] as Object],
+                                        files: files, info: [:])
+        precondition((info["enhanced"] as? Object)?["provider"] as? String == "WQFiles")
+
+        let listing = try files.list("Containers/Data/Application/ABC", offset: 0)
+        precondition((listing["entries"] as? [Object])?.first?["name"] as? String == "config.plist")
+        let read = try files.read("Containers/Data/Application/ABC/config.plist", offset: 0, revision: nil, binary: false)
+        precondition(read["content"] as? String == "cfg-v1")
+
+        let store = OriginalStore(directory: folder.appendingPathComponent("wq-originals"))
+        let editable = try NodeFiles(enhancedTestFolder: root, access: access, writable: store)
+        let created = try NodeProtocol.run(["operation":"tool.call",
+            "arguments":["tool":"ios_write_file","arguments":["path":"Containers/Data/Application/ABC/new.cfg",
+                                                               "mode":"create","content":"line=1\n"]] as Object] as Object,
+            files: editable, info: [:])
+        precondition(created["created"] as? Bool == true && created["verified"] as? Bool == true)
+        let replaced = try NodeProtocol.run(["operation":"tool.call",
+            "arguments":["tool":"ios_write_file","arguments":["path":"Containers/Data/Application/ABC/new.cfg",
+                                                               "mode":"replace","source_revision":created["source_revision"]!,
+                                                               "content":"line=2\n"]] as Object] as Object,
+            files: editable, info: [:])
+        precondition(replaced["verified"] as? Bool == true && replaced["backed_up"] as? Bool == true)
+        let after = try files.read("Containers/Data/Application/ABC/new.cfg", offset: 0, revision: nil, binary: false)
+        precondition(after["content"] as? String == "line=2\n")
+        // 主机上的目录本来可读写，不触发授权重试；grant 闭包只作为真实设备的注入点。
     }
 }

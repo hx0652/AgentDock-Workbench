@@ -93,7 +93,7 @@ final class Connection {
         }
         defer { timeout.cancel() }
         do {
-            try await send(NodeProtocol.hello(device: device, writable: files.canWrite))
+            try await send(NodeProtocol.hello(device: device, writable: files.canWrite, enhanced: files.enhanced != nil))
             let frame = try await receive()
             timeout.cancel()
             guard frame["type"] as? String == "node.ready",
