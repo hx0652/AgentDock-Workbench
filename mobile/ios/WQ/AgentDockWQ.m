@@ -7,6 +7,8 @@
 #import "WQAccess.h"
 #import "WQHotdog.h"
 #import "WQLaunchServices.h"
+#include <sys/stat.h>
+#include <string.h>
 
 typedef struct __SecTask *ADSecTaskRef;
 extern ADSecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
@@ -56,11 +58,50 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(ADSecTaskRef task, CFStringRef e
     return @{@"ok": @YES, @"count": @(count)};
 }
 
+// WQFiles 在 worse_query 可用时不会自己去列 InternalDaemon 找 LaunchServices 数据库，
+// 它假定上层的全盘 inode 扫描（WQApps.m）已经把数据库路径记进 NSUserDefaults。
+// 我们的集成没有带那套扫描，所以这里利用已有的 Containers 授权直接列 lsd 的 Caches，
+// 找出最新的 com.apple.LaunchServices-*.csstore，交给 wq_ls_container_paths 解析并记住。
+static NSString *ADWQLaunchServicesStoreHint(void)
+{
+    NSArray<NSString *> *daemons = wq_list(@"/private/var/mobile/Containers/Data/InternalDaemon", NULL);
+    if (!daemons.count) return nil;
+    NSString *best = nil;
+    struct stat bestStat;
+    memset(&bestStat, 0, sizeof(bestStat));
+    for (NSString *daemon in daemons) {
+        if (![daemon isKindOfClass:NSString.class] || !daemon.length) continue;
+        NSString *caches = [NSString stringWithFormat:
+            @"/private/var/mobile/Containers/Data/InternalDaemon/%@/Library/Caches", daemon];
+        for (NSString *name in wq_list(caches, NULL)) {
+            if (![name isKindOfClass:NSString.class]) continue;
+            if (![name hasPrefix:@"com.apple.LaunchServices-"] || ![name hasSuffix:@".csstore"]) continue;
+            NSString *path = [caches stringByAppendingPathComponent:name];
+            struct stat st;
+            if (!wq_stat(path, &st) || !S_ISREG(st.st_mode) || st.st_size < 0x1000) continue;
+            if (!best ||
+                st.st_mtimespec.tv_sec > bestStat.st_mtimespec.tv_sec ||
+                (st.st_mtimespec.tv_sec == bestStat.st_mtimespec.tv_sec &&
+                 st.st_mtimespec.tv_nsec > bestStat.st_mtimespec.tv_nsec)) {
+                best = path;
+                bestStat = st;
+            }
+        }
+    }
+    return best;
+}
+
 + (NSDictionary<NSString *, id> *)installedContainers
 {
     @try {
+        NSString *hint = ADWQLaunchServicesStoreHint();
+        if (hint.length) {
+            // 清掉「一天内不再查找」的失败缓存，并直接把找到的数据库解析、记住。
+            wq_display_names_reset_miss();
+            (void)wq_ls_container_paths(hint);
+        }
         wq_load_display_names();
-        NSArray<NSString *> *paths = wq_ls_container_paths(nil);
+        NSArray<NSString *> *paths = wq_ls_container_paths(hint.length ? hint : nil);
         if (!paths) {
             return @{@"apps": @[], @"error": @"无法读取 LaunchServices 应用数据库"};
         }
