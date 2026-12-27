@@ -73,12 +73,14 @@
                               @"kind": kind,
                               @"path": path}];
         }
-        [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-            NSString *na = a[@"name"].length ? a[@"name"] : a[@"bundle_id"];
-            NSString *nb = b[@"name"].length ? b[@"name"] : b[@"bundle_id"];
-            NSComparisonResult order = [na localizedCaseInsensitiveCompare:nb];
+        [apps sortUsingComparator:^NSComparisonResult(NSDictionary<NSString *, NSString *> *a, NSDictionary<NSString *, NSString *> *b) {
+            NSString *aName = a[@"name"];
+            NSString *bName = b[@"name"];
+            NSString *na = aName.length ? aName : a[@"bundle_id"];
+            NSString *nb = bName.length ? bName : b[@"bundle_id"];
+            NSComparisonResult order = [(na ?: @"") localizedCaseInsensitiveCompare:(nb ?: @"")];
             if (order != NSOrderedSame) return order;
-            return [a[@"bundle_id"] compare:b[@"bundle_id"]];
+            return [(a[@"bundle_id"] ?: @"") compare:(b[@"bundle_id"] ?: @"")];
         }];
         return @{@"apps": apps};
     } @catch (NSException *exception) {

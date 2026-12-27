@@ -255,6 +255,10 @@ final class NodeFiles: @unchecked Sendable {
         let parts = directory && path == "." ? [] : try Self.components(path)
         try checkInbox(parts)
         var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
+            _ = enhanced.grant(folder.path)
+            fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        }
         guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
         for (i, part) in parts.enumerated() {
             let isDir = directory || i < parts.count - 1
