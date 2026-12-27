@@ -8,6 +8,10 @@
 #import "WQHotdog.h"
 #import "WQLaunchServices.h"
 
+typedef struct __SecTask *ADSecTaskRef;
+extern ADSecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+extern CFTypeRef SecTaskCopyValueForEntitlement(ADSecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+
 @implementation ADWQStatus
 @end
 
@@ -42,7 +46,11 @@
     NSString *error = nil;
     NSArray<NSString *> *items = wq_list(path, &error);
     if (!items) {
-        return @{@"ok": @NO, @"count": @0, @"error": error ?: @"无法列出目录"};
+        return @{@"ok": @NO, @"count": @0, @"error": error ?: @"无法列出目录",
+                 @"route": [self routeDescription],
+                 @"carrier": @((NSInteger)wq_hotdog_carrier_state()),
+                 @"hotdog_status": wq_hotdog_status() ?: @"",
+                 @"app_group": wq_app_group() ?: @""};
     }
     NSInteger count = (NSInteger)items.count;
     return @{@"ok": @YES, @"count": @(count)};
@@ -102,6 +110,36 @@
 + (NSString *)routeDescription
 {
     return wq_worse_query_available() ? @"worse_query" : @"hotd0g";
+}
+
++ (NSDictionary<NSString *, id> *)signatureInfo
+{
+    NSMutableDictionary<NSString *, id> *info = [NSMutableDictionary dictionary];
+    info[@"bundle_identifier"] = NSBundle.mainBundle.bundleIdentifier ?: @"";
+    ADSecTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    if (!task) return info;
+    CFTypeRef appID = SecTaskCopyValueForEntitlement(task, CFSTR("application-identifier"), NULL);
+    if (appID) {
+        if (CFGetTypeID(appID) == CFStringGetTypeID()) {
+            info[@"application_identifier"] = (__bridge_transfer NSString *)appID;
+        } else {
+            CFRelease(appID);
+        }
+    }
+    CFTypeRef taskAllow = SecTaskCopyValueForEntitlement(task, CFSTR("get-task-allow"), NULL);
+    if (taskAllow) {
+        if (CFGetTypeID(taskAllow) == CFBooleanGetTypeID()) {
+            info[@"get_task_allow"] = @(CFBooleanGetValue((CFBooleanRef)taskAllow));
+        }
+        CFRelease(taskAllow);
+    }
+    CFTypeRef siri = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.siri"), NULL);
+    if (siri) {
+        info[@"has_siri"] = @YES;
+        CFRelease(siri);
+    }
+    CFRelease(task);
+    return info;
 }
 
 + (NSString *)logText

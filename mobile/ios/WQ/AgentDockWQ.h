@@ -49,6 +49,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 // "worse_query" or "hotd0g" (cheap; no XPC).
 + (NSString *)routeDescription;
+
+// What the signature actually carries (for diagnostics): application_identifier
+// (NSString), bundle_identifier (NSString), get_task_allow / has_siri (NSNumber).
+// hotd0g's Shortcuts XPC connection needs the application-identifier's bundle
+// part to match the installed bundle id; a mismatch shows up as XPC 4097.
++ (NSDictionary<NSString *, id> *)signatureInfo;
+
+// Recent WQ log lines for display / diagnostics.
 + (NSString *)logText;
 
 @end

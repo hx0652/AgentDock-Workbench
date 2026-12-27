@@ -20,6 +20,8 @@ struct EnhancedAccessView: View {
     @State private var carrierWorking = false
     @State private var logText = ""
     @State private var showLog = false
+    @State private var copied = false
+    @State private var signatureMismatch: String?
 
     private struct ProbeResult {
         let ok: Bool
@@ -33,8 +35,17 @@ struct EnhancedAccessView: View {
         ("Library", "/private/var/mobile/Library", "iOS 27 部分可读；iOS 15–18 通常被拒绝")
     ]
 
+    // 没有 App Group 时 worse_query 不可用；hotd0g 在 iOS 18+ 必须有承载文件夹。
+    private var needsCarrier: Bool {
+        guard let status else { return false }
+        return !status.worseQueryAvailable && status.carrierState != 2
+    }
+
     var body: some View {
         Form {
+            if let status, needsCarrier || signatureMismatch != nil {
+                setupSection(status)
+            }
             routeSection
             scopeSection
             appsSection
@@ -47,7 +58,40 @@ struct EnhancedAccessView: View {
         .task {
             if selected.isEmpty { selected = phone.enhancedRoot ?? "/private/var/mobile" }
             await loadStatus()
-            await loadApps()
+            if status?.worseQueryAvailable == true || status?.carrierState == 2 {
+                await loadApps()
+            }
+        }
+    }
+
+    // MARK: - 开始前检查
+
+    private func setupSection(_ status: ADWQStatus) -> some View {
+        Section {
+            if !status.worseQueryAvailable {
+                if status.carrierState != 2 {
+                    Label("当前签名没有 App Group（全能签 + 通配符证书常见），worse_query 不可用，只能走 hotd0g。hotd0g 需要先设置一次承载文件夹：点下面按钮，在「我的 iPhone」下选 AgentDock 或任意真实文件夹，不要选 iCloud 云盘。", systemImage: "exclamationmark.triangle.fill")
+                        .font(.callout).foregroundStyle(Color.orange)
+                    Button {
+                        chooseCarrier()
+                    } label: {
+                        Label(carrierWorking ? "正在保存…" : "选择 hotd0g 承载文件夹（必须）", systemImage: "folder.badge.plus")
+                    }
+                    .disabled(phone.active || carrierWorking)
+                } else {
+                    Label("签名未带 App Group，worse_query 不可用；hotd0g 承载文件夹已就绪。", systemImage: "info.circle")
+                        .font(.callout).foregroundStyle(Color.secondary)
+                }
+                if !carrierMessage.isEmpty {
+                    Text(carrierMessage).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            if let signatureMismatch {
+                Label("签名里的 application-identifier 是「\(signatureMismatch)」，与安装的 Bundle ID 不一致。hotd0g 连接 Siri 快捷指令服务时会被系统切断（XPC 4097），请在签名工具里用匹配该 Bundle ID 的显式描述文件，或改用 AltStore / SideStore / Impactor 重签。", systemImage: "xmark.octagon.fill")
+                    .font(.callout).foregroundStyle(Color.red)
+            }
+        } header: {
+            Text("开始前检查")
         }
     }
 
@@ -70,7 +114,7 @@ struct EnhancedAccessView: View {
                     }
                     .disabled(phone.active || carrierWorking)
                 }
-                if !carrierMessage.isEmpty {
+                if !carrierMessage.isEmpty && !needsCarrier {
                     Text(carrierMessage).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             } else {
@@ -82,7 +126,7 @@ struct EnhancedAccessView: View {
         } header: {
             Text("沙盒逃逸路线")
         } footer: {
-            Text("worse_query 需要 iOS 26+ 和带 App Group 的签名；hotd0g 适用于 iOS 15+（iOS 18+ 需要一次「我的 iPhone」承载文件夹），在 iOS 27.3+ 自动接管。两条路线都不需要越狱或内核漏洞；Keychain、TCC 隐私数据和实时健康数据不可访问。")
+            Text("worse_query 需要 iOS 26+ 且签名带 App Group（自购证书的通配符描述文件装不下 App Group）；hotd0g 适用于 iOS 15+，iOS 18+ 需要一次「我的 iPhone」承载文件夹，在 iOS 27.3+ 自动接管。两条路线都不需要越狱或内核漏洞；Keychain、TCC 隐私数据和实时健康数据不可访问。")
         }
     }
 
@@ -116,6 +160,10 @@ struct EnhancedAccessView: View {
                 Label(probe.text, systemImage: probe.ok ? "checkmark.circle" : "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(probe.ok ? Color.green : Color.orange)
                     .textSelection(.enabled)
+                if !probe.ok {
+                    Text("提示：「全部 App 数据与媒体」失败时，可改选「App 容器」或具体 App 容器再检测；仍未通过就看下方诊断日志。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Button {
                 phone.useEnhanced(root: selected)
@@ -174,7 +222,7 @@ struct EnhancedAccessView: View {
         } header: {
             Text("App 容器")
         } footer: {
-            Text("列表来自 LaunchServices 数据库，只显示能通过当前路线读取的容器。若某个 App 的容器无法列举，可改选「全部 App 数据与媒体」后由电脑按路径访问。")
+            Text("列表来自 LaunchServices 数据库，需要沙盒访问已经生效才能读取。若这里报「无法读取 LaunchServices 应用数据库」，请先完成顶部「开始前检查」里的承载文件夹设置，再点刷新。")
         }
     }
 
@@ -196,7 +244,7 @@ struct EnhancedAccessView: View {
         }
     }
 
-    // MARK: - 日志
+    // MARK: - 日志与诊断
 
     private var logSection: some View {
         Section {
@@ -206,6 +254,11 @@ struct EnhancedAccessView: View {
             } label: {
                 Label("查看 WQFiles 日志", systemImage: "doc.text.magnifyingglass")
             }
+            Button {
+                copyDiagnostics()
+            } label: {
+                Label(copied ? "已复制到剪贴板" : "复制诊断信息（发给我排查）", systemImage: "doc.on.doc")
+            }
             if showLog {
                 ScrollView {
                     Text(logText.isEmpty ? "（暂无日志）" : String(logText.suffix(6000)))
@@ -213,12 +266,12 @@ struct EnhancedAccessView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .textSelection(.enabled)
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 240)
             }
         } header: {
             Text("诊断")
         } footer: {
-            Text("日志包含访问路线、App Group 与授权失败原因，排查问题时可复制给开发者。")
+            Text("「复制诊断信息」会包含系统版本、路线状态、签名标识与 WQFiles 日志；如果按上面设置后仍失败，请把复制的内容发给我。")
         }
     }
 
@@ -228,7 +281,9 @@ struct EnhancedAccessView: View {
         guard !loadingStatus else { return }
         loadingStatus = true
         let result = await Task.detached(priority: .userInitiated) { WQSandbox.status() }.value
+        let mismatch = WQSandbox.applicationIdentifierMismatch()
         status = result
+        signatureMismatch = mismatch
         loadingStatus = false
     }
 
@@ -249,7 +304,7 @@ struct EnhancedAccessView: View {
         loadingApps = false
     }
 
-    private func runProbe() {
+    @MainActor private func runProbe() {
         guard let canonical = EnhancedRoot.canonical(selected) else {
             probe = ProbeResult(ok: false, text: "路径不在 /private/var/mobile 下")
             return
@@ -262,10 +317,17 @@ struct EnhancedAccessView: View {
             probe = result.ok
                 ? ProbeResult(ok: true, text: "可访问，列出 \(result.count) 项")
                 : ProbeResult(ok: false, text: result.message)
+            if result.ok {
+                await loadApps()
+            } else {
+                // 失败时把日志直接展开，用户截图就能看到真实原因。
+                logText = WQSandbox.logText()
+                showLog = true
+            }
         }
     }
 
-    private func chooseCarrier() {
+    @MainActor private func chooseCarrier() {
         carrierMessage = ""
         picker.open(.directory) { result in
             Task { @MainActor in await handleCarrier(result) }
@@ -278,13 +340,25 @@ struct EnhancedAccessView: View {
             carrierWorking = true
             let ok = await Task.detached(priority: .userInitiated) { WQSandbox.setCarrier(url) }.value
             carrierWorking = false
-            carrierMessage = ok ? "已保存承载文件夹，hotd0g 会用它读取容器父目录。"
-                : "这个位置不能作为承载文件夹，请选择「我的 iPhone」下的真实文件夹。"
+            carrierMessage = ok ? "已保存承载文件夹，正在用 hotd0g 重新检测…"
+                : "这个位置不能作为承载文件夹，请选择「我的 iPhone」下的真实文件夹（不要选 iCloud 云盘）。"
             await loadStatus()
+            if ok && !selected.isEmpty {
+                runProbe()
+            }
         case .success(nil):
             carrierMessage = "已取消，原承载文件夹不变。"
         case .failure(let error):
             carrierMessage = error.localizedDescription
+        }
+    }
+
+    @MainActor private func copyDiagnostics() {
+        let path = selected
+        Task {
+            let text = await Task.detached(priority: .userInitiated) { WQSandbox.diagnostics(path) }.value
+            UIPasteboard.general.string = text
+            copied = true
         }
     }
 
