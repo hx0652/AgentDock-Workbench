@@ -26,8 +26,12 @@ jobs:
           AGENTDOCK_IPA_NAME: AgentDock-Workbench-iPhone-unsigned-com.neicexiahh4552.sign2900
         run: |
           bash mobile/ios/build.sh "$RUNNER_TEMP/iphone-cert"
-          plutil -extract CFBundleIdentifier raw "$RUNNER_TEMP/iphone-cert/Payload/AgentDock.app/Info.plist" | grep -qx 'com.neicexiahh4552.sign2900'
-          plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$RUNNER_TEMP/iphone-cert/Payload/AgentDock.app/Info.plist" | grep -qx 'com.neicexiahh4552.sign2900.sharing'
+          python3 - "$RUNNER_TEMP/iphone-cert/Payload/AgentDock.app/Info.plist" <<'PYPLIST'
+          import plistlib, sys
+          info = plistlib.load(open(sys.argv[1], "rb"))
+          assert info["CFBundleIdentifier"] == "com.neicexiahh4552.sign2900", info["CFBundleIdentifier"]
+          assert info["BGTaskSchedulerPermittedIdentifiers"] == ["com.neicexiahh4552.sign2900.sharing"], info["BGTaskSchedulerPermittedIdentifiers"]
+          PYPLIST
       - name: Test node protocol, iPhone file edits, boundaries and desktop edits
         run: |
           cd mobile/ios

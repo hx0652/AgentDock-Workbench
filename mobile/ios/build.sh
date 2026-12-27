@@ -12,8 +12,16 @@ cp Info.plist "$app/Info.plist"
 bundle_override="${AGENTDOCK_BUNDLE_ID:-}"
 if [[ -n "$bundle_override" ]]; then
     [[ "$bundle_override" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "非法 Bundle ID: $bundle_override" >&2; exit 1; }
-    plutil -replace CFBundleIdentifier -string "$bundle_override" "$app/Info.plist"
-    plutil -replace BGTaskSchedulerPermittedIdentifiers.0 -string "$bundle_override.sharing" "$app/Info.plist"
+    /usr/bin/python3 - "$app/Info.plist" "$bundle_override" <<'PYPLIST'
+import plistlib, sys
+path, bundle = sys.argv[1], sys.argv[2]
+with open(path, "rb") as handle:
+    info = plistlib.load(handle)
+info["CFBundleIdentifier"] = bundle
+info["BGTaskSchedulerPermittedIdentifiers"] = [bundle + ".sharing"]
+with open(path, "wb") as handle:
+    plistlib.dump(info, handle, fmt=plistlib.FMT_XML)
+PYPLIST
 fi
 plutil -lint "$app/Info.plist"
 # WQFiles 沙盒逃逸核心（GPL-3.0-or-later，见 Vendor/WQFiles/README.md）和它的 Objective-C 包装。
