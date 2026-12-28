@@ -211,7 +211,7 @@ final class NodeFiles: @unchecked Sendable {
 
     // 相对路径对应的绝对路径；提升权限与容器目录授权都只围绕这个真实路径。
     // 组合共享时第一段必须是 Containers / Media / Library，映射到各自的真实根。
-    private func absolute(_ relative: String) -> String {
+    func absolute(_ relative: String) -> String {
         if relative.isEmpty || relative == "." { return folder.path }
         if isComposite {
             let parts = relative.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
