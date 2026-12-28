@@ -37,6 +37,10 @@ struct EnhancedAccess: @unchecked Sendable {
 
 // 只允许 WQFiles 能到达的 mobile 树；拒绝越界、相对路径和 ..
 enum EnhancedRoot {
+    // 组合共享用 /private/var/mobile 作为虚拟根：只挂载下面三个真实子目录，
+    // 不会去打开、也无法打开 mobile 根目录本身（iOS 27.2.1 上它不可授权）。
+    static let composite = "/private/var/mobile"
+    static let compositeChildren = ["Containers", "Media", "Library"]
     static let prefixes = ["/private/var/mobile", "/private/var/mobile/Containers",
                            "/private/var/mobile/Media", "/private/var/mobile/Library"]
 
@@ -54,7 +58,7 @@ enum EnhancedRoot {
 
     static func label(_ path: String) -> String {
         switch path {
-        case "/private/var/mobile": return "mobile 根目录"
+        case "/private/var/mobile": return "组合共享（App 数据 + 媒体 + Library）"
         case "/private/var/mobile/Containers": return "App 数据（容器）"
         case "/private/var/mobile/Media": return "媒体与相册"
         case "/private/var/mobile/Library": return "Library"
@@ -65,11 +69,20 @@ enum EnhancedRoot {
 
 // 一次共享固定在同一目录描述符。即使目录被替换，也不跟随符号链接。
 final class NodeFiles: @unchecked Sendable {
+    struct EnhancedMount {
+        let name: String
+        let path: String
+        let fd: Int32
+    }
+
     let root: Int32
     let folder: URL
     let singleFile: Bool
     let originals: OriginalStore?
     let enhanced: EnhancedAccess?
+    // 组合共享时 root = -1，仅用下面三个真实目录描述符（Containers / Media / Library）。
+    let enhancedMounts: [String: EnhancedMount]
+    let isComposite: Bool
     let writeLock = NSLock()
     private let accessLock = NSLock()
     private var revoked = false
@@ -99,6 +112,8 @@ final class NodeFiles: @unchecked Sendable {
         self.folder = folder
         self.originals = writable
         self.enhanced = nil
+        self.enhancedMounts = [:]
+        self.isComposite = false
         guard folder.isFileURL else { throw DockError("请选择可读取的位置") }
         let location = try Self.documentLocation(folder)
         guard !location.inbox else { throw DockError("系统收件箱中的文件是临时副本，不能共享原件。") }
@@ -138,6 +153,28 @@ final class NodeFiles: @unchecked Sendable {
         self.enhanced = enhanced
         self.isLocalDocuments = false
         self.scope = nil
+        if canonical == EnhancedRoot.composite {
+            var opened: [String: EnhancedMount] = [:]
+            for name in EnhancedRoot.compositeChildren {
+                let path = canonical + "/" + name
+                var fd = Self.openEnhancedDirectory(path, grant: enhanced.grant)
+                if fd < 0, errno == EPERM || errno == EACCES {
+                    fd = Self.openEnhancedDirectory(path, grant: enhanced.grant)
+                }
+                guard fd >= 0 else {
+                    let error = Self.failure("WQFiles 无法打开组合共享的「\(name)」")
+                    for mount in opened.values { Darwin.close(mount.fd) }
+                    throw error
+                }
+                opened[name] = EnhancedMount(name: name, path: path, fd: fd)
+            }
+            enhancedMounts = opened
+            isComposite = true
+            root = -1
+            return
+        }
+        enhancedMounts = [:]
+        isComposite = false
         var fd = Self.openEnhancedDirectory(canonical, grant: enhanced.grant)
         if fd < 0, errno == EPERM || errno == EACCES {
             fd = Self.openEnhancedDirectory(canonical, grant: enhanced.grant)
@@ -164,6 +201,8 @@ final class NodeFiles: @unchecked Sendable {
         self.enhanced = access
         self.isLocalDocuments = false
         self.scope = nil
+        self.enhancedMounts = [:]
+        self.isComposite = false
         let fd = Darwin.open(enhancedTestFolder.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         guard fd >= 0 else { throw Self.failure("无法打开测试位置") }
         root = fd
@@ -171,9 +210,57 @@ final class NodeFiles: @unchecked Sendable {
 #endif
 
     // 相对路径对应的绝对路径；提升权限与容器目录授权都只围绕这个真实路径。
+    // 组合共享时第一段必须是 Containers / Media / Library，映射到各自的真实根。
     private func absolute(_ relative: String) -> String {
         if relative.isEmpty || relative == "." { return folder.path }
+        if isComposite {
+            let parts = relative.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            if let first = parts.first, let mount = enhancedMounts[first] {
+                return parts.count == 1 ? mount.path : mount.path + "/" + parts.dropFirst().joined(separator: "/")
+            }
+        }
         return folder.path + "/" + relative
+    }
+
+    // 供文件协调器与单文件写入使用的真实 URL（组合共享时挂在对应的真实根下）。
+    func fileURL(for relative: String) -> URL {
+        if enhanced != nil { return URL(fileURLWithPath: absolute(relative), isDirectory: false) }
+        return relative.split(separator: "/", omittingEmptySubsequences: true)
+            .reduce(folder) { $0.appendingPathComponent(String($1), isDirectory: false) }
+    }
+
+    // 当前共享根的稳定身份：用于重启重连时检查共享位置是否被替换。
+    func rootIdentity() throws -> (device: dev_t, inode: ino_t) {
+        if isComposite {
+            var st = stat()
+            guard lstat(folder.path, &st) == 0 else { throw Self.failure("无法确认共享目录") }
+            return (st.st_dev, st.st_ino)
+        }
+        var identity = stat()
+        guard fstat(root, &identity) == 0 else { throw Self.failure("无法确认共享目录") }
+        return (identity.st_dev, identity.st_ino)
+    }
+
+    // 校验写入目标所在根目录没有被替换，并返回备份库的 scope 键。
+    func mountScope(for relative: String) throws -> String {
+        if isComposite {
+            let first = relative.split(separator: "/", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+            guard let mount = enhancedMounts[first] else {
+                throw DockError("组合共享只开放 Containers、Media、Library 三个目录")
+            }
+            var opened = stat(), onDisk = stat()
+            guard fstat(mount.fd, &opened) == 0, lstat(mount.path, &onDisk) == 0,
+                  opened.st_dev == onDisk.st_dev, opened.st_ino == onDisk.st_ino else {
+                throw DockError("共享目录已变化，请停止后重新选择")
+            }
+            return "\(opened.st_dev)-\(opened.st_ino)"
+        }
+        var base = stat(), rootNow = stat()
+        guard fstat(root, &base) == 0, lstat(folder.path, &rootNow) == 0,
+              base.st_dev == rootNow.st_dev, base.st_ino == rootNow.st_ino else {
+            throw DockError("共享目录已变化，请停止后重新选择")
+        }
+        return "\(base.st_dev)-\(base.st_ino)"
     }
 
     func ensureGranted(_ relative: String) {
@@ -201,7 +288,8 @@ final class NodeFiles: @unchecked Sendable {
     }
 
     deinit {
-        Darwin.close(root)
+        if root >= 0 { Darwin.close(root) }
+        for mount in enhancedMounts.values { Darwin.close(mount.fd) }
         scope?.stopAccessingSecurityScopedResource()
     }
 
@@ -254,24 +342,47 @@ final class NodeFiles: @unchecked Sendable {
         guard !singleFile else { throw DockError("单文件授权不允许遍历目录") }
         let parts = directory && path == "." ? [] : try Self.components(path)
         try checkInbox(parts)
-        var fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
-            _ = enhanced.grant(folder.path)
-            fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        }
-        guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
-        for (i, part) in parts.enumerated() {
-            let isDir = directory || i < parts.count - 1
-            let flags = O_CLOEXEC | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (isDir ? O_DIRECTORY : 0)
-            let relative = parts.prefix(i + 1).joined(separator: "/")
-            let next = openComponent(fd, part: part, flags: flags, relative: relative)
-            if next < 0 {
-                let error = Self.failure("无法打开路径")
-                Darwin.close(fd)
-                throw error
+        var fd: Int32
+        var start = 0
+        if isComposite {
+            // 虚拟根没有单一描述符：第一段选择挂载点，其余段在该真实根内逐级打开。
+            guard let first = parts.first else {
+                throw DockError("组合共享的根目录只能列出，请使用 Containers、Media 或 Library 下的路径")
             }
-            Darwin.close(fd)
-            fd = next
+            guard let mount = enhancedMounts[first] else {
+                throw DockError("组合共享只开放 Containers、Media、Library 三个目录")
+            }
+            if parts.count == 1 && !directory { throw DockError("只开放普通文件") }
+            fd = openat(mount.fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
+                _ = enhanced.grant(mount.path)
+                fd = openat(mount.fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            }
+            guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
+            start = 1
+        } else {
+            fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
+                _ = enhanced.grant(folder.path)
+                fd = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            }
+            guard fd >= 0 else { throw Self.failure("无法访问共享目录") }
+        }
+        if start < parts.count {
+            for i in start..<parts.count {
+                let part = parts[i]
+                let isDir = directory || i < parts.count - 1
+                let flags = O_CLOEXEC | O_RDONLY | O_NOFOLLOW | O_NONBLOCK | (isDir ? O_DIRECTORY : 0)
+                let relative = parts.prefix(i + 1).joined(separator: "/")
+                let next = openComponent(fd, part: part, flags: flags, relative: relative)
+                if next < 0 {
+                    let error = Self.failure("无法打开路径")
+                    Darwin.close(fd)
+                    throw error
+                }
+                Darwin.close(fd)
+                fd = next
+            }
         }
         return fd
     }
@@ -286,6 +397,16 @@ final class NodeFiles: @unchecked Sendable {
                 let row: Object = ["name":name, "path":name, "type":"file", "size_bytes":st.st_size]
                 return ["entries":offset == 0 ? [row] : [], "total":1, "next_offset":1, "has_more":false]
             }
+        }
+        if isComposite && path == "." {
+            // 虚拟根只列出已挂载的三个目录，不打开 mobile 根目录本身。
+            let names = EnhancedRoot.compositeChildren.filter { enhancedMounts[$0] != nil }
+            guard offset >= 0, offset <= names.count else { throw DockError("目录偏移超出范围") }
+            let end = min(names.count, offset + 100)
+            let rows: [Object] = names[offset..<end].map { name in
+                ["name": name, "path": name, "type": "directory", "size_bytes": 0]
+            }
+            return ["entries": rows, "has_more": end < names.count, "next_offset": end, "total": names.count]
         }
         let fd = try openRelative(path, directory: true)
         guard let dir = fdopendir(fd) else {

@@ -11,6 +11,7 @@ enum WQSandbox {
     }
 
     static func probe(_ path: String) -> Probe {
+        if path == EnhancedRoot.composite { return probeComposite() }
         let result = AgentDockWQ.probeDirectory(path)
         let count = (result["count"] as? NSNumber)?.intValue ?? 0
         if (result["ok"] as? NSNumber)?.boolValue == true {
@@ -29,6 +30,23 @@ enum WQSandbox {
             }
         }
         return Probe(ok: false, count: 0, message: message)
+    }
+
+    // 组合共享：逐一检测三个挂载目录，全部可用才通过。
+    private static func probeComposite() -> Probe {
+        var failed: [String] = []
+        for name in EnhancedRoot.compositeChildren {
+            let child = EnhancedRoot.composite + "/" + name
+            let result = AgentDockWQ.probeDirectory(child)
+            if (result["ok"] as? NSNumber)?.boolValue != true {
+                let error = result["error"] as? String ?? "无法访问"
+                failed.append("\(name)（\(error)）")
+            }
+        }
+        if failed.isEmpty { return Probe(ok: true, count: EnhancedRoot.compositeChildren.count, message: "") }
+        return Probe(ok: false, count: 0,
+                     message: "组合共享需要 Containers、Media、Library 三个目录都可用，但 " +
+                              failed.joined(separator: "；") + "。可改选下面的单项位置分别共享。")
     }
 
     static func grant(_ path: String) -> Bool {

@@ -108,12 +108,7 @@ final class Phone: ObservableObject {
             }
         }
         if let saved = UserDefaults.standard.string(forKey:Self.enhancedRootKey) {
-            if var canonical = EnhancedRoot.canonical(saved) {
-                // 旧版本默认把共享根设成 mobile 根目录；iOS 27.2.1 上两条路线都拒绝根目录授权。
-                if canonical == "/private/var/mobile" {
-                    canonical = "/private/var/mobile/Containers"
-                    UserDefaults.standard.set(canonical, forKey:Self.enhancedRootKey)
-                }
+            if let canonical = EnhancedRoot.canonical(saved) {
                 enhancedRoot = canonical
                 folder = nil
                 singleFile = false
@@ -561,7 +556,9 @@ struct ShareView: View {
                         }.disabled(phone.pairing == nil || phone.unavailableFolder || phone.authorizing || phone.importing)
                         .confirmationDialog("允许本次远程写入？",isPresented:$granting,titleVisibility:.visible) {
                             Button("允许并上线共享",role:.destructive) { phone.start() }
-                            Button("取消",role:.cancel) { phone.allowEdits = false }
+                            // 点「取消」或点空白处关闭弹窗时，保留用户刚选的「允许新建和修改」，
+                            // 不自动退回只读；只有真正上线才提交写入授权。
+                            Button("取消",role:.cancel) {}
                         } message: {
                             Text(phone.singleFile ? "已授权的 Nexus 客户端可以读取和覆盖「" + phone.locationName + "」。后台授权仍然有效，不会逐次询问。" :
                                  "已授权的 Nexus 客户端能读取、新建和覆盖「" + phone.locationName + "」及子目录内的普通文件。切到后台后授权仍然有效，不会逐次询问。")

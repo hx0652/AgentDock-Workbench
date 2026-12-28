@@ -97,7 +97,7 @@ extension NodeFiles {
         try checkInbox(parts)
         let dir = try openRelative(parent, directory: true)
         defer { Darwin.close(dir) }
-        let url = parts.reduce(folder) { $0.appendingPathComponent($1, isDirectory: false) }
+        let url = fileURL(for: path)
         // WQFiles 增强位置：写前先申请父目录与目标文件的沙盒扩展。
         if enhanced != nil {
             ensureGranted(parent == "." ? leaf : parent + "/" + leaf)
@@ -125,13 +125,13 @@ extension NodeFiles {
     private func verifyParent(_ fd: Int32, relative: String) throws {
         let checked = try openRelative(relative, directory: true)
         defer { Darwin.close(checked) }
-        var before = stat(), after = stat(), base = stat(), rootNow = stat()
+        var before = stat(), after = stat()
         guard fstat(fd, &before) == 0, fstat(checked, &after) == 0,
-              before.st_dev == after.st_dev, before.st_ino == after.st_ino,
-              fstat(root, &base) == 0, lstat(folder.path, &rootNow) == 0,
-              base.st_dev == rootNow.st_dev, base.st_ino == rootNow.st_ino else {
+              before.st_dev == after.st_dev, before.st_ino == after.st_ino else {
             throw DockError("共享目录已变化，请停止后重新选择")
         }
+        // 组合共享时按所在挂载点校验；普通/单根增强共享按共享根校验。
+        _ = try mountScope(for: relative)
     }
 
     private func verifyTarget(_ dir: Int32, leaf: String, expected: String?) throws {
@@ -193,7 +193,7 @@ extension NodeFiles {
         var fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         if fd < 0, let enhanced, errno == EPERM || errno == EACCES {
             ensureGranted(parent)
-            _ = enhanced.grant(folder.appendingPathComponent(parent, isDirectory: true).path)
+            _ = enhanced.grant(absolute(parent))
             fd = openat(dir, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         }
         guard fd >= 0 else { throw Self.failure("无法创建临时文件") }
@@ -205,9 +205,8 @@ extension NodeFiles {
             guard fchmod(fd, mode) == 0, fsync(fd) == 0 else { throw Self.failure("无法同步暂存文件") }
             try Task.checkCancellation()
             if let before {
-                var base = stat()
-                guard fstat(root, &base) == 0 else { throw Self.failure("共享目录不可用") }
-                try store.save(before, scope: "\(base.st_dev)-\(base.st_ino)", path: path)
+                let scope = try mountScope(for: path)
+                try store.save(before, scope: scope, path: path)
             }
             try verifyParent(dir, relative: parent)
             try verifyTarget(dir, leaf: leaf, expected: change.expected)
@@ -228,7 +227,7 @@ extension NodeFiles {
                 if status != 0, let enhanced, errno == EPERM || errno == EACCES {
                     // WQFiles 增强位置：改名被拒绝时再申请目标目录，然后只重试一次。
                     ensureGranted(parent)
-                    _ = enhanced.grant(folder.appendingPathComponent(parent, isDirectory: true).path)
+                    _ = enhanced.grant(absolute(parent))
                     status = before == nil
                         ? renameatx_np(dir, temporary, dir, leaf, UInt32(RENAME_EXCL))
                         : renameat(dir, temporary, dir, leaf)

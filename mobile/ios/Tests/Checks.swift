@@ -105,6 +105,8 @@ enum Checks {
             precondition(EnhancedRoot.canonical(bad) == nil, "accepted \(bad)")
         }
         precondition(EnhancedRoot.label("/private/var/mobile/Containers") == "App 数据（容器）")
+        precondition(EnhancedRoot.label("/private/var/mobile") == "组合共享（App 数据 + 媒体 + Library）")
+        precondition(EnhancedRoot.compositeChildren == ["Containers", "Media", "Library"])
 
         let access = EnhancedAccess(root: root.path,
                                     grant: { _ in false },

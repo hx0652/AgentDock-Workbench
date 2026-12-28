@@ -30,7 +30,9 @@ struct EnhancedAccessView: View {
 
     // iOS 27.2.1 上两条路线都只能授权 mobile 下的子目录（Containers / Media / Library），
     // mobile 根目录本身会被 Photos / LocalStorage / worse_query 全部拒绝，所以默认选 Containers。
+    // 「组合共享」用 /private/var/mobile 作虚拟根，只挂载这三个真实目录。
     private let scopes: [(title: String, path: String, detail: String)] = [
+        ("组合共享（App 数据 + 媒体 + Library）", "/private/var/mobile", "同时访问三个目录：路径前缀 Containers/、Media/、Library/"),
         ("App 数据（容器）", "/private/var/mobile/Containers", "其他 App 的 Documents / Library / tmp、App Group、扩展；默认推荐"),
         ("媒体与相册", "/private/var/mobile/Media", "DCIM、PhotoData、Books、下载"),
         ("Library", "/private/var/mobile/Library", "iOS 27 部分可读；iOS 27.2+ 的 Caches/Preferences 可能被拒绝")
@@ -165,7 +167,7 @@ struct EnhancedAccessView: View {
                     .font(.callout).foregroundStyle(probe.ok ? Color.green : Color.orange)
                     .textSelection(.enabled)
                 if !probe.ok {
-                    Text("提示：请确认选的是「App 数据（容器）」「媒体与相册」或「Library」（mobile 根目录本身不会被授权）；「App 数据（容器）」失败时可改选具体 App 容器再检测；仍未通过就看下方诊断日志。")
+                    Text("提示：「组合共享」要求 Containers、Media、Library 三个目录都可用；若某个失败，可改选下面的单项位置分别共享。「App 数据（容器）」失败时可改选具体 App 容器再检测；仍未通过就看下方诊断日志。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -208,9 +210,9 @@ struct EnhancedAccessView: View {
                 } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(app["name"]?.isEmpty == false ? app["name"]! : (app["bundle_id"]?.isEmpty == false ? app["bundle_id"]! : "未知"))
+                            Text(appTitle(app))
                                 .foregroundStyle(.primary).lineLimit(1)
-                            Text((app["bundle_id"] ?? "") + " · " + kindLabel(app["kind"] ?? ""))
+                            Text(appSubtitle(app))
                                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer()
@@ -320,8 +322,11 @@ struct EnhancedAccessView: View {
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) { WQSandbox.probe(canonical) }.value
             checking = false
+            let okText = canonical == EnhancedRoot.composite
+                ? "可访问：App 数据、媒体、Library 三个目录均已授权"
+                : "可访问，列出 \(result.count) 项"
             probe = result.ok
-                ? ProbeResult(ok: true, text: "可访问，列出 \(result.count) 项")
+                ? ProbeResult(ok: true, text: okText)
                 : ProbeResult(ok: false, text: result.message)
             if result.ok {
                 await loadApps()
@@ -383,5 +388,20 @@ struct EnhancedAccessView: View {
         case "group": return "App Group"
         default: return "其他"
         }
+    }
+
+    // App Group 没有单一所属 App，主标题直接显示 group id；App/扩展显示 App 名称。
+    private func appTitle(_ app: [String: String]) -> String {
+        if app["kind"] == "group" {
+            return app["bundle_id"]?.isEmpty == false ? app["bundle_id"]! : "未知 App Group"
+        }
+        if app["name"]?.isEmpty == false { return app["name"]! }
+        if app["bundle_id"]?.isEmpty == false { return app["bundle_id"]! }
+        return "未知"
+    }
+
+    private func appSubtitle(_ app: [String: String]) -> String {
+        if app["kind"] == "group" { return "App Group 共享目录" }
+        return (app["bundle_id"] ?? "") + " · " + kindLabel(app["kind"] ?? "")
     }
 }

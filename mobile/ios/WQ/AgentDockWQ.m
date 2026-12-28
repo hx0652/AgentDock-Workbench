@@ -91,6 +91,15 @@ static NSString *ADWQLaunchServicesStoreHint(void)
     return best;
 }
 
+// 容器列表排序：具体 App → 扩展 → App Group → 其他。
+static NSInteger ADWQContainerKindRank(NSString *kind)
+{
+    if ([kind isEqualToString:@"app"]) return 0;
+    if ([kind isEqualToString:@"extension"]) return 1;
+    if ([kind isEqualToString:@"group"]) return 2;
+    return 3;
+}
+
 + (NSDictionary<NSString *, id> *)installedContainers
 {
     @try {
@@ -111,25 +120,36 @@ static NSString *ADWQLaunchServicesStoreHint(void)
             if (![path isKindOfClass:NSString.class] || !path.length) continue;
             if ([seen containsObject:path]) continue;
             [seen addObject:path];
-            NSString *bundleID = wq_bundle_id_for_container(path) ?: @"";
-            NSString *name = bundleID.length ? (wq_display_name(bundleID) ?: bundleID) : @"";
             NSString *kind = @"other";
             if ([path containsString:@"/Containers/Data/Application/"]) kind = @"app";
             else if ([path containsString:@"/Containers/Data/PluginKitPlugin/"]) kind = @"extension";
             else if ([path containsString:@"/Containers/Shared/AppGroup/"]) kind = @"group";
+            NSString *bundleID = @"";
+            NSString *name = @"";
+            if ([kind isEqualToString:@"group"]) {
+                // App Group 没有单一所属 App，用 group id 标识。
+                bundleID = wq_group_id_for_container(path) ?: @"";
+                name = bundleID;
+            } else {
+                bundleID = wq_bundle_id_for_container(path) ?: @"";
+                if (bundleID.length) name = wq_display_name(bundleID) ?: bundleID;
+            }
             [apps addObject:@{@"bundle_id": bundleID,
                               @"name": name,
                               @"kind": kind,
                               @"path": path}];
         }
         [apps sortUsingComparator:^NSComparisonResult(NSDictionary<NSString *, NSString *> *a, NSDictionary<NSString *, NSString *> *b) {
+            NSInteger ra = ADWQContainerKindRank(a[@"kind"] ?: @"");
+            NSInteger rb = ADWQContainerKindRank(b[@"kind"] ?: @"");
+            if (ra != rb) return ra < rb ? NSOrderedAscending : NSOrderedDescending;
             NSString *aName = a[@"name"];
             NSString *bName = b[@"name"];
             NSString *na = aName.length ? aName : a[@"bundle_id"];
             NSString *nb = bName.length ? bName : b[@"bundle_id"];
             NSComparisonResult order = [(na ?: @"") localizedCaseInsensitiveCompare:(nb ?: @"")];
             if (order != NSOrderedSame) return order;
-            return [(a[@"bundle_id"] ?: @"") compare:(b[@"bundle_id"] ?: @"")];
+            return [(a[@"path"] ?: @"") compare:(b[@"path"] ?: @"")];
         }];
         return @{@"apps": apps};
     } @catch (NSException *exception) {

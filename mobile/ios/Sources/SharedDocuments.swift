@@ -228,10 +228,9 @@ struct ShareRoot: Equatable, Sendable {
     let inode: ino_t
 
     init(files: NodeFiles) throws {
-        var identity = stat()
-        guard fstat(files.root,&identity) == 0 else { throw NodeFiles.failure("无法确认共享目录") }
-        device = identity.st_dev
-        inode = identity.st_ino
+        let identity = try files.rootIdentity()
+        device = identity.device
+        inode = identity.inode
     }
 
     static func isTransportFailure(_ error: Error) -> Bool {
